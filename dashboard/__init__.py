@@ -1,6 +1,9 @@
-"""Dashboard modules for reseller-ai.
+"""Dashboard data layer and Streamlit UI for reseller-ai."""
 
-Reserved for future web UI routes, templates, and reporting views covering
-products, orders, customer conversations, ad performance, and content posts.
-No features are implemented yet.
-"""
+from dashboard.data import DashboardSnapshot, DecisionLogEntry, get_dashboard_snapshot
+
+__all__ = [
+    "DashboardSnapshot",
+    "DecisionLogEntry",
+    "get_dashboard_snapshot",
+]
