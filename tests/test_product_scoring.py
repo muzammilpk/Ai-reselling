@@ -21,6 +21,8 @@ from services.product_scoring import (
     build_product_features,
     classify_price_band,
     compute_competition_proxy,
+    compute_expected_profit,
+    compute_price_stability,
     compute_promotion_score,
     get_scoring_status,
     recommend_weekly_products,
@@ -95,8 +97,8 @@ def test_high_return_risk_is_heavily_penalized() -> None:
     assert high_score < low_score - 15.0
 
 
-def test_rule_based_score_explains_all_eight_features(db_session: Session) -> None:
-    """Rule-based scorer should emit contributions for all 8 features."""
+def test_rule_based_score_explains_all_eleven_features(db_session: Session) -> None:
+    """Rule-based scorer should emit contributions for all 11 dropshipping features."""
     product = Product(
         title="Anarkali Kurti",
         category="Women Ethnic",
@@ -104,6 +106,7 @@ def test_rule_based_score_explains_all_eight_features(db_session: Session) -> No
         selling_price_inr=Decimal("550.00"),
         margin_inr=Decimal("300.00"),
         margin_percent=54.55,
+        estimated_delivery_days=4,
     )
     metric = ProductMetric(product=product, rating=4.6, reviews_count=180)
     db_session.add_all([product, metric])
@@ -116,6 +119,9 @@ def test_rule_based_score_explains_all_eight_features(db_session: Session) -> No
         trend_score=74.0,
         category_return_stats={"women ethnic": (1, 10)},
         category_counts=Counter({"women ethnic": 2}),
+        supplier_price_history_prices=[250.0, 250.0, 255.0],
+        estimated_delivery_days=4,
+        ad_cost_inr=60.0,
     )
     rule_score, prob_sale, prob_return, breakdown = score_rule_based(feats)
 
@@ -124,17 +130,54 @@ def test_rule_based_score_explains_all_eight_features(db_session: Session) -> No
     assert 0.0 <= prob_return <= 1.0
     assert {c.feature for c in breakdown.contributions} == {
         "margin_percent",
+        "expected_profit_inr",
         "rating",
         "review_count",
         "season_score",
         "trend_score",
         "price_band",
+        "supplier_price_stability",
+        "estimated_delivery_days",
         "competition_proxy",
         "category_return_rate",
     }
     assert feats.price_band == "sweet_spot"
     assert feats.category_order_count == 10
     assert feats.raw_category_return_rate == 0.1
+    assert feats.price_stability_imputed is False
+    assert feats.delivery_imputed is False
+    assert feats.estimated_delivery_days == 4
+    assert feats.expected_profit_inr > 0
+
+
+def test_expected_profit_and_price_stability_economics() -> None:
+    """Expected profit accounts for fees, ad cost, and return loss; volatile prices penalize stability."""
+    low_ret_profit, fee, cpa, low_loss = compute_expected_profit(
+        selling_price_inr=600.0,
+        cost_price_inr=300.0,
+        prob_return=0.10,
+        payment_fee_pct=2.5,
+        ad_cost_inr=60.0,
+        reverse_shipping_inr=90.0,
+    )
+    high_ret_profit, _, _, high_loss = compute_expected_profit(
+        selling_price_inr=600.0,
+        cost_price_inr=300.0,
+        prob_return=0.50,
+        payment_fee_pct=2.5,
+        ad_cost_inr=60.0,
+        reverse_shipping_inr=90.0,
+    )
+    assert fee == 15.0
+    assert cpa == 60.0
+    assert high_loss > low_loss
+    assert low_ret_profit > high_ret_profit
+
+    steady, imputed_s = compute_price_stability([300.0, 300.0, 302.0, 300.0])
+    volatile, imputed_v = compute_price_stability([200.0, 400.0, 180.0, 420.0])
+    assert imputed_s is False and imputed_v is False
+    assert steady > 0.90
+    assert volatile < 0.40
 
 
 def test_weekly_recommendations_rank_and_penalize_returns(

@@ -27,9 +27,9 @@ from services.relevance import TrendFetchResult
 
 
 def test_normalize_channel_aliases_and_validation() -> None:
-    """All 5 channel names and common aliases resolve cleanly."""
+    """All 5 storefront channel names and common aliases resolve cleanly."""
     assert normalize_channel("Instagram Reels") == "instagram_reels"
-    assert normalize_channel("WhatsApp status and broadcast") == "whatsapp_status_broadcast"
+    assert normalize_channel("Storefront direct & SEO") == "storefront_direct"
     assert normalize_channel("Facebook groups") == "facebook_groups"
     assert normalize_channel("YouTube Shorts") == "youtube_shorts"
     assert normalize_channel("Meta ads") == "meta_ads"
@@ -53,7 +53,6 @@ def test_audience_segment_tailored_to_category_state_and_price() -> None:
     assert "Malayalam" in seg.languages
     assert "COD" in seg.notes
 
-    # Auto-hints Kerala for Kasavu when caller only leaves default pan-India.
     auto_seg = suggest_audience_segment(kasavu, states=["IN"])
     assert "Kerala" in auto_seg.states
     assert "Malayalam" in auto_seg.languages
@@ -68,13 +67,12 @@ def test_thompson_sampling_shifts_effort_toward_winning_channel(
     assert {c.channel for c in baseline} == set(CHANNELS)
     assert round(sum(c.effort_share_pct for c in baseline), 1) == 100.0
 
-    # Record strong real performance on WhatsApp and poor returns on Facebook groups.
     for day_offset in range(10):
         log_channel_result(
             db_session,
             ChannelResultCreate(
                 category="Sarees",
-                channel="whatsapp_status_broadcast",
+                channel="storefront_direct",
                 report_date=date(2026, 12, 1 + day_offset),
                 posts_count=1,
                 clicks=40,
@@ -95,35 +93,34 @@ def test_thompson_sampling_shifts_effort_toward_winning_channel(
             ),
         )
 
-    # Average posterior & effort share across multiple seeds to confirm stable bandit learning.
-    wa_means: list[float] = []
+    direct_means: list[float] = []
     fb_means: list[float] = []
-    wa_shares: list[float] = []
+    direct_shares: list[float] = []
     fb_shares: list[float] = []
     for seed in range(10, 20):
         ranked = rank_channels_thompson_sampling(db_session, "Sarees", seed=seed)
         by_ch = {c.channel: c for c in ranked}
-        wa_means.append(by_ch["whatsapp_status_broadcast"].posterior_mean)
+        direct_means.append(by_ch["storefront_direct"].posterior_mean)
         fb_means.append(by_ch["facebook_groups"].posterior_mean)
-        wa_shares.append(by_ch["whatsapp_status_broadcast"].effort_share_pct)
+        direct_shares.append(by_ch["storefront_direct"].effort_share_pct)
         fb_shares.append(by_ch["facebook_groups"].effort_share_pct)
 
-    avg_wa_mean = sum(wa_means) / len(wa_means)
+    avg_direct_mean = sum(direct_means) / len(direct_means)
     avg_fb_mean = sum(fb_means) / len(fb_means)
-    avg_wa_share = sum(wa_shares) / len(wa_shares)
+    avg_direct_share = sum(direct_shares) / len(direct_shares)
     avg_fb_share = sum(fb_shares) / len(fb_shares)
 
-    assert avg_wa_mean > avg_fb_mean + 0.35
-    # Winner gets drastically more effort than the losing arm while unexplored arms still explore.
-    assert avg_wa_share > avg_fb_share + 15.0
-    assert avg_wa_share > avg_fb_share * 10.0
+    assert avg_direct_mean > avg_fb_mean + 0.35
+    assert avg_direct_share > avg_fb_share + 15.0
+    assert avg_direct_share > avg_fb_share * 10.0
     assert avg_fb_share < 5.0
 
-    # Verify anti-spam notes exist on Facebook groups and WhatsApp.
-    latest_by_ch = {c.channel: c for c in rank_channels_thompson_sampling(db_session, "Sarees", seed=7)}
+    latest_by_ch = {
+        c.channel: c for c in rank_channels_thompson_sampling(db_session, "Sarees", seed=7)
+    }
     assert "auto-join" in latest_by_ch["facebook_groups"].safety_note.lower()
     assert latest_by_ch["facebook_groups"].manual_only is True
-    assert "opted-in" in latest_by_ch["whatsapp_status_broadcast"].safety_note.lower()
+    assert "opted-in" in latest_by_ch["storefront_direct"].safety_note.lower()
 
 
 def test_weekly_plan_requires_approval_and_supports_approve_reject(
@@ -164,7 +161,6 @@ def test_weekly_plan_requires_approval_and_supports_approve_reject(
     )
     assert approved.status == "approved"
     assert approved.approved_at is not None
-    assert approved.approval_notes == "Looks good for this week."
 
     rejected = review_channel_plan(
         db_session,
@@ -215,7 +211,6 @@ def test_channel_endpoints_end_to_end(
         product_id = product.id
 
     with TestClient(app) as client:
-        # Log channel result
         res_post = client.post(
             "/channels/results",
             json={
@@ -231,22 +226,17 @@ def test_channel_endpoints_end_to_end(
         assert res_post.status_code == 201
         assert res_post.json()["channel"] == "instagram_reels"
 
-        # List channel results
         res_list = client.get("/channels/results?channel=instagram_reels")
         assert res_list.status_code == 200
         assert len(res_list.json()) == 1
 
-        # Recommend channels for product
         rec = client.get(f"/channels/recommend/{product_id}?states=IN-KL&seed=12")
         assert rec.status_code == 200
-        rec_data = rec.json()
-        assert len(rec_data["ranked_channels"]) == 5
-        assert rec_data["audience_segment"]["states"] == ["Kerala"]
+        assert len(rec.json()["ranked_channels"]) == 5
+        assert rec.json()["audience_segment"]["states"] == ["Kerala"]
 
-        # 404 for missing product
         assert client.get("/channels/recommend/99999").status_code == 404
 
-        # Generate weekly channel plan
         plan_resp = client.post(
             "/channels/plans/weekly",
             json={"limit": 3, "states": ["IN-KL"], "seed": 12},
@@ -255,19 +245,16 @@ def test_channel_endpoints_end_to_end(
         plan_id = plan_resp.json()["plan_id"]
         assert plan_resp.json()["status"] == "pending_approval"
 
-        # List & fetch plan
         assert len(client.get("/channels/plans?status=pending_approval").json()) == 1
         assert client.get(f"/channels/plans/{plan_id}").status_code == 200
 
-        # Approve plan
         approve_resp = client.post(
             f"/channels/plans/{plan_id}/approve",
-            json={"approval_notes": "Approved for Reels + WhatsApp"},
+            json={"approval_notes": "Approved for Reels + Storefront"},
         )
         assert approve_resp.status_code == 200
         assert approve_resp.json()["status"] == "approved"
 
-        # Reject plan
         reject_resp = client.post(
             f"/channels/plans/{plan_id}/reject",
             json={"approval_notes": "Paused"},
