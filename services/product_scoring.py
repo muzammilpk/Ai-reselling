@@ -1,14 +1,17 @@
 """Product scoring and weekly promotion ranking (rule-based + XGBoost).
 
-Uses 8 features per product:
-    1. margin_percent       — profit margin % of selling price
-    2. rating               — latest product rating (0-5)
-    3. review_count         — latest review count
-    4. season_score         — Indian festival/season score (0-100)
-    5. trend_score          — cached Google Trends score (0-100)
-    6. price_band           — budget / sweet_spot / mid / premium
-    7. category_return_rate — Bayesian-smoothed return+RTO rate from own orders
-    8. competition_proxy    — 0-1 proxy from catalog density & review saturation
+Uses 11 dropshipping features per product:
+    1. margin_percent           — gross profit margin % of selling price
+    2. rating                   — latest product rating (0-5)
+    3. review_count             — latest review count
+    4. season_score             — Indian festival/season score (0-100)
+    5. trend_score              — cached Google Trends score (0-100)
+    6. price_band               — budget / sweet_spot / mid / premium
+    7. category_return_rate     — Bayesian-smoothed return+RTO rate from own orders
+    8. competition_proxy        — 0-1 proxy from catalog density & review saturation
+    9. expected_profit_inr      — expected net profit after fees, ad cost, and return loss
+   10. supplier_price_stability — 0-1 stability score from supplier_price_history
+   11. estimated_delivery_days  — estimated shipping days (lower improves conversion/RTO)
 
 Starts with an explainable weighted rule-based score and switches to an
 XGBoost model (trained on real order outcomes: delivered/sold vs returned/RTO)
@@ -34,8 +37,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from config import get_settings
+from models.discovery import DiscoveryCandidate
+from models.dropshipping import SupplierPriceHistory
+from models.marketing import AdCampaign, AdResult
 from models.order import Order
 from models.product import Product, ProductMetric
+from pricing.engine import calculate_expected_profit_breakdown
 from services.relevance import (
     IndianCalendar,
     TrendFetcher,
@@ -48,7 +55,7 @@ SALE_STATUSES: frozenset[str] = frozenset({"delivered", "sold"})
 RETURN_STATUSES: frozenset[str] = frozenset({"returned", "rto"})
 LABELED_STATUSES: frozenset[str] = SALE_STATUSES | RETURN_STATUSES
 
-# Feature vector order fed to XGBoost.
+# Feature vector order fed to XGBoost (category_return_rate stays at index 6).
 FEATURE_NAMES: tuple[str, ...] = (
     "margin_percent",
     "rating",
@@ -58,19 +65,29 @@ FEATURE_NAMES: tuple[str, ...] = (
     "price_band_code",
     "category_return_rate",
     "competition_proxy",
+    "expected_profit_inr",
+    "supplier_price_stability",
+    "estimated_delivery_days",
+    "feedback_approval_rate",
 )
 
 # Weighted rule-based model weights (positive drivers vs penalties).
 RULE_WEIGHTS: dict[str, float] = {
-    "margin_percent": 0.22,
-    "rating": 0.16,
-    "review_count": 0.10,
-    "season_score": 0.18,
-    "trend_score": 0.14,
-    "price_band": 0.08,
+    "margin_percent": 0.14,
+    "expected_profit_inr": 0.16,
+    "rating": 0.12,
+    "review_count": 0.08,
+    "season_score": 0.15,
+    "trend_score": 0.11,
+    "price_band": 0.06,
+    "supplier_price_stability": 0.10,
+    "estimated_delivery_days": 0.08,
     "competition_proxy": -0.12,
     "category_return_rate": -0.30,
 }
+
+DEFAULT_DELIVERY_DAYS: int = 6
+DEFAULT_PRICE_STABILITY: float = 0.85
 
 # Bayesian smoothing prior for category return rate when order counts are low.
 DEFAULT_RETURN_PRIOR_RATE: float = 0.15
@@ -124,6 +141,18 @@ class ProductFeatures(BaseModel):
     raw_category_return_rate: float | None = None
     category_order_count: int = 0
     competition_proxy: float
+    expected_profit_inr: float = 0.0
+    payment_fee_inr: float = 0.0
+    cod_handling_cost_inr: float = 30.0
+    ad_cost_inr: float = 60.0
+    expected_return_loss_inr: float = 0.0
+    recommend_listing: bool = True
+    supplier_price_stability: float = DEFAULT_PRICE_STABILITY
+    price_stability_imputed: bool = True
+    estimated_delivery_days: int = DEFAULT_DELIVERY_DAYS
+    delivery_imputed: bool = True
+    feedback_approval_rate: float = 0.5
+    feedback_decision_count: int = 0
 
 
 class FeatureContribution(BaseModel):
@@ -296,6 +325,33 @@ def get_category_return_stats(db: Session) -> dict[str, tuple[int, int]]:
     return {key: (val[0], val[1]) for key, val in counts.items()}
 
 
+def get_discovery_feedback_stats(db: Session) -> dict[str, tuple[int, int, int, int, float]]:
+    """Return ``{normalized_category: (approved, rejected, snoozed, total, approval_rate)}``."""
+    rows = db.execute(
+        select(DiscoveryCandidate.category, DiscoveryCandidate.decision).where(
+            DiscoveryCandidate.decision.is_not(None)
+        )
+    ).all()
+    buckets: dict[str, list[int]] = {}
+    for category, decision in rows:
+        key = (category or "").strip().lower()
+        b = buckets.setdefault(key, [0, 0, 0])  # approved, rejected, snoozed
+        dec = (decision or "").strip().lower()
+        if dec == "approve":
+            b[0] += 1
+        elif dec == "reject":
+            b[1] += 1
+        elif dec == "snooze":
+            b[2] += 1
+    out: dict[str, tuple[int, int, int, int, float]] = {}
+    for key, (app, rej, snz) in buckets.items():
+        tot = app + rej + snz
+        # Laplace smoothing with neutral 0.5 prior (weight=2) so single click stays gentle.
+        rate = round(_clamp((app + 0.5 * snz + 1.0) / (tot + 2.0), 0.0, 1.0), 4)
+        out[key] = (app, rej, snz, tot, rate)
+    return out
+
+
 def get_labeled_order_counts(db: Session) -> tuple[int, int, int]:
     """Return ``(total_labeled, sale_count, return_and_rto_count)`` from ``orders``."""
     statuses = db.execute(
@@ -306,6 +362,104 @@ def get_labeled_order_counts(db: Session) -> tuple[int, int, int]:
     sale_count = sum(1 for s in statuses if s in SALE_STATUSES)
     return_count = sum(1 for s in statuses if s in RETURN_STATUSES)
     return sale_count + return_count, sale_count, return_count
+
+
+def compute_expected_profit(
+    *,
+    selling_price_inr: float,
+    cost_price_inr: float,
+    forward_shipping_inr: float | None = None,
+    prob_return: float,
+    payment_fee_pct: float | None = None,
+    cod_handling_cost_inr: float | None = None,
+    ad_cost_inr: float | None = None,
+    reverse_shipping_inr: float | None = None,
+) -> tuple[float, float, float, float]:
+    """Compute expected net profit per order via ``pricing.engine``.
+
+    Returns ``(expected_profit_inr, payment_fee_inr, ad_cost_inr, expected_return_loss_inr)``.
+    """
+    bd = calculate_expected_profit_breakdown(
+        selling_price_inr=selling_price_inr,
+        supplier_price_inr=cost_price_inr,
+        shipping_cost_inr=forward_shipping_inr,
+        payment_gateway_fee_pct=payment_fee_pct,
+        cod_handling_cost_inr=cod_handling_cost_inr,
+        expected_return_rate=prob_return,
+        expected_ad_cost_inr=ad_cost_inr,
+        reverse_shipping_cost_inr=reverse_shipping_inr,
+    )
+    return (
+        bd.expected_profit_inr,
+        bd.payment_fee_inr,
+        bd.expected_ad_cost_inr,
+        bd.expected_return_loss_inr,
+    )
+
+
+def compute_price_stability(prices: Sequence[float]) -> tuple[float, bool]:
+    """Compute 0-1 supplier price stability from historical prices (1.0 = rock steady)."""
+    valid = [float(p) for p in prices if p is not None and float(p) > 0]
+    if len(valid) <= 1:
+        return DEFAULT_PRICE_STABILITY, True
+    mean_price = sum(valid) / len(valid)
+    if mean_price <= 0:
+        return DEFAULT_PRICE_STABILITY, True
+    variance = sum((p - mean_price) ** 2 for p in valid) / len(valid)
+    cv = math.sqrt(variance) / mean_price
+    stability = round(_clamp(1.0 - (2.5 * cv), 0.0, 1.0), 4)
+    return stability, False
+
+
+def _delivery_desirability(days: int) -> float:
+    if days <= 3:
+        return 1.00
+    if days <= 5:
+        return 0.85
+    if days <= 7:
+        return 0.65
+    if days <= 10:
+        return 0.40
+    return 0.20
+
+
+def _price_history_by_product(
+    db: Session,
+) -> tuple[dict[int, list[float]], dict[int, int]]:
+    rows = db.execute(
+        select(
+            SupplierPriceHistory.product_id,
+            SupplierPriceHistory.supplier_price_inr,
+            SupplierPriceHistory.estimated_delivery_days,
+        ).order_by(SupplierPriceHistory.recorded_at, SupplierPriceHistory.id)
+    ).all()
+    prices_map: dict[int, list[float]] = {}
+    delivery_map: dict[int, int] = {}
+    for product_id, price, est_days in rows:
+        prices_map.setdefault(product_id, []).append(float(price))
+        if est_days is not None:
+            delivery_map[product_id] = int(est_days)
+    return prices_map, delivery_map
+
+
+def _ad_cpa_by_product(db: Session) -> dict[int, float]:
+    rows = db.execute(
+        select(
+            AdCampaign.product_id,
+            func.sum(AdResult.spend_inr),
+            func.sum(AdResult.conversions),
+        )
+        .join(AdResult, AdResult.campaign_id == AdCampaign.id)
+        .where(AdCampaign.product_id.is_not(None))
+        .group_by(AdCampaign.product_id)
+    ).all()
+    cpa_map: dict[int, float] = {}
+    for product_id, total_spend, total_conversions in rows:
+        if product_id is not None and total_conversions and total_conversions > 0:
+            cpa_map[int(product_id)] = round(
+                float(total_spend or 0) / float(total_conversions), 2
+            )
+    return cpa_map
 
 
 def _latest_metrics_by_product(db: Session) -> dict[int, ProductMetric]:
@@ -334,6 +488,10 @@ def _features_to_array(features: ProductFeatures) -> np.ndarray:
             features.price_band_code,
             features.category_return_rate,
             features.competition_proxy,
+            features.expected_profit_inr,
+            features.supplier_price_stability,
+            float(features.estimated_delivery_days),
+            features.feedback_approval_rate,
         ],
         dtype=np.float32,
     )
@@ -347,10 +505,16 @@ def build_product_features(
     trend_score: float | None,
     category_return_stats: dict[str, tuple[int, int]],
     category_counts: Counter[str],
+    supplier_price_history_prices: Sequence[float] | None = None,
+    estimated_delivery_days: int | None = None,
+    ad_cost_inr: float | None = None,
+    feedback_stats: dict[str, tuple[int, int, int, int, float]] | None = None,
 ) -> ProductFeatures:
-    """Build the 8-feature vector for a product."""
+    """Build the 11-feature dropshipping vector for a product."""
     _, margin_pct = _compute_margin_values(product)
     price_inr = float(product.selling_price_inr)
+    cost_inr = float(product.cost_price_inr)
+    forward_ship = float(product.shipping_cost_inr or 0)
     band = classify_price_band(price_inr)
 
     if latest_metric is not None and latest_metric.rating is not None:
@@ -381,6 +545,40 @@ def build_product_features(
     cat_product_count = category_counts.get(cat_key, 1)
     competition = compute_competition_proxy(cat_product_count, review_count)
 
+    stability, stability_imputed = compute_price_stability(
+        supplier_price_history_prices or ()
+    )
+    if estimated_delivery_days is not None:
+        delivery_days = int(estimated_delivery_days)
+        delivery_imputed = False
+    elif product.estimated_delivery_days is not None:
+        delivery_days = int(product.estimated_delivery_days)
+        delivery_imputed = False
+    else:
+        delivery_days = DEFAULT_DELIVERY_DAYS
+        delivery_imputed = True
+
+    fb_app_rate = 0.5
+    fb_dec_count = 0
+    if feedback_stats and cat_key in feedback_stats:
+        _, _, _, fb_dec_count, fb_app_rate = feedback_stats[cat_key]
+
+    # Expected profit uses the exact pricing engine breakdown (shipping, ~2% fee, COD, ads, returns).
+    low_rating_risk = _clamp((3.8 - rating) / 3.8, 0.0, 0.25)
+    est_return_prob = _clamp(
+        smoothed_return + _PRICE_BAND_RETURN_ADJ[band] + low_rating_risk,
+        0.02,
+        0.95,
+    )
+    breakdown_econ = calculate_expected_profit_breakdown(
+        selling_price_inr=price_inr,
+        supplier_price_inr=cost_inr,
+        shipping_cost_inr=forward_ship if forward_ship > 0 else None,
+        expected_return_rate=est_return_prob,
+        expected_ad_cost_inr=ad_cost_inr,
+    )
+    min_profit_req = get_settings().dropship_min_expected_profit_inr
+
     return ProductFeatures(
         margin_percent=margin_pct,
         rating=rating,
@@ -396,6 +594,18 @@ def build_product_features(
         raw_category_return_rate=raw_return_rate,
         category_order_count=total_cnt,
         competition_proxy=competition,
+        expected_profit_inr=breakdown_econ.expected_profit_inr,
+        payment_fee_inr=breakdown_econ.payment_fee_inr,
+        cod_handling_cost_inr=breakdown_econ.cod_handling_cost_inr,
+        ad_cost_inr=breakdown_econ.expected_ad_cost_inr,
+        expected_return_loss_inr=breakdown_econ.expected_return_loss_inr,
+        recommend_listing=breakdown_econ.expected_profit_inr >= min_profit_req,
+        supplier_price_stability=stability,
+        price_stability_imputed=stability_imputed,
+        estimated_delivery_days=delivery_days,
+        delivery_imputed=delivery_imputed,
+        feedback_approval_rate=fb_app_rate,
+        feedback_decision_count=fb_dec_count,
     )
 
 
@@ -407,11 +617,14 @@ def score_rule_based(
     Returns ``(rule_score, prob_sale, prob_return, breakdown)``.
     """
     margin_norm = _clamp(features.margin_percent / 60.0, 0.0, 1.0)
+    profit_norm = _clamp(features.expected_profit_inr / 250.0, 0.0, 1.0)
     rating_norm = _clamp(features.rating / 5.0, 0.0, 1.0)
     review_norm = _clamp(math.log10(features.review_count + 1) / 3.5, 0.0, 1.0)
     season_norm = _clamp(features.season_score / 100.0, 0.0, 1.0)
     trend_norm = _clamp(features.trend_score / 100.0, 0.0, 1.0)
     band_norm = _PRICE_BAND_DESIRABILITY[features.price_band]
+    stability_norm = _clamp(features.supplier_price_stability, 0.0, 1.0)
+    delivery_norm = _delivery_desirability(features.estimated_delivery_days)
     comp_norm = _clamp(features.competition_proxy, 0.0, 1.0)
     return_norm = _clamp(features.category_return_rate, 0.0, 1.0)
 
@@ -421,7 +634,19 @@ def score_rule_based(
             features.margin_percent,
             margin_norm,
             RULE_WEIGHTS["margin_percent"],
-            f"{features.margin_percent:.1f}% margin (scaled to 60% target)",
+            f"{features.margin_percent:.1f}% gross margin (scaled to 60% target)",
+        ),
+        (
+            "expected_profit_inr",
+            features.expected_profit_inr,
+            profit_norm,
+            RULE_WEIGHTS["expected_profit_inr"],
+            (
+                f"INR {features.expected_profit_inr:.2f} expected profit after "
+                f"fees (INR {features.payment_fee_inr:.2f}), ad cost "
+                f"(INR {features.ad_cost_inr:.2f}), and return loss "
+                f"(INR {features.expected_return_loss_inr:.2f})"
+            ),
         ),
         (
             "rating",
@@ -459,6 +684,22 @@ def score_rule_based(
             band_norm,
             RULE_WEIGHTS["price_band"],
             f"INR {features.price_inr:.0f} ({features.price_band} band)",
+        ),
+        (
+            "supplier_price_stability",
+            features.supplier_price_stability,
+            stability_norm,
+            RULE_WEIGHTS["supplier_price_stability"],
+            f"{features.supplier_price_stability:.2f} supplier price stability"
+            + (" (neutral default)" if features.price_stability_imputed else ""),
+        ),
+        (
+            "estimated_delivery_days",
+            features.estimated_delivery_days,
+            delivery_norm,
+            RULE_WEIGHTS["estimated_delivery_days"],
+            f"{features.estimated_delivery_days} days estimated delivery"
+            + (" (default)" if features.delivery_imputed else ""),
         ),
         (
             "competition_proxy",
@@ -538,18 +779,45 @@ def compute_promotion_score(
     prob_sale: float,
     prob_return: float,
     margin_percent: float,
+    *,
+    expected_profit_inr: float | None = None,
+    supplier_price_stability: float | None = None,
+    estimated_delivery_days: int | None = None,
+    feedback_approval_rate: float | None = None,
+    feedback_decision_count: int = 0,
 ) -> tuple[float, float, float, bool]:
-    """Combine ``prob_sale``, ``margin_percent``, and return-risk penalty into 0-100 score.
+    """Combine sale probability, margin/profit, stability, delivery, and return penalty.
 
     Returns ``(promotion_score, base_score, return_penalty, high_return_risk)``.
     """
     margin_norm = _clamp(margin_percent / 60.0, 0.0, 1.0)
-    base_score = 100.0 * (0.60 * _clamp(prob_sale, 0.0, 1.0) + 0.40 * margin_norm)
+    if expected_profit_inr is not None:
+        profit_norm = _clamp(expected_profit_inr / 250.0, 0.0, 1.0)
+        economics_norm = 0.45 * margin_norm + 0.55 * profit_norm
+    else:
+        economics_norm = margin_norm
+
+    reliability_bonus = 0.0
+    if supplier_price_stability is not None:
+        reliability_bonus += 6.0 * (_clamp(supplier_price_stability, 0.0, 1.0) - 0.5)
+    if estimated_delivery_days is not None:
+        reliability_bonus += 5.0 * (_delivery_desirability(estimated_delivery_days) - 0.5)
+    if feedback_approval_rate is not None and feedback_decision_count > 0:
+        confidence = min(1.0, feedback_decision_count / 10.0)
+        # Bounded feedback shift: up to +8 for consistently approved, -10 for rejected categories.
+        delta = (feedback_approval_rate - 0.5) * 2.0
+        reliability_bonus += (delta * (8.0 if delta >= 0 else 10.0)) * confidence
+
+    base_score = 100.0 * (0.55 * _clamp(prob_sale, 0.0, 1.0) + 0.45 * economics_norm)
+    base_score += reliability_bonus
     return_penalty = 100.0 * (0.55 * _clamp(prob_return, 0.0, 1.0))
 
     high_return_risk = prob_return >= HIGH_RETURN_RISK_THRESHOLD
     if high_return_risk:
-        extra = 15.0 * ((prob_return - HIGH_RETURN_RISK_THRESHOLD) / (1.0 - HIGH_RETURN_RISK_THRESHOLD))
+        extra = 15.0 * (
+            (prob_return - HIGH_RETURN_RISK_THRESHOLD)
+            / (1.0 - HIGH_RETURN_RISK_THRESHOLD)
+        )
         return_penalty += extra
 
     promotion_score = round(_clamp(base_score - return_penalty, 0.0, 100.0), 2)
@@ -566,6 +834,8 @@ def build_recommendation_reason(
 ) -> str:
     """Create a concise, human-readable explanation for a product's ranking."""
     strengths: list[str] = []
+    if features.expected_profit_inr >= 120.0:
+        strengths.append(f"strong net profit (INR {features.expected_profit_inr:.0f})")
     if features.margin_percent >= 35.0:
         strengths.append(f"strong margin ({features.margin_percent:.1f}%)")
     elif features.margin_percent >= 20.0:
@@ -576,6 +846,10 @@ def build_recommendation_reason(
         strengths.append(f"strong search trend ({features.trend_score:.0f}/100)")
     if not features.rating_imputed and features.rating >= 4.2:
         strengths.append(f"high rating ({features.rating:.1f}/5)")
+    if not features.delivery_imputed and features.estimated_delivery_days <= 5:
+        strengths.append(f"fast delivery ({features.estimated_delivery_days}d)")
+    if not features.price_stability_imputed and features.supplier_price_stability >= 0.85:
+        strengths.append("stable supplier price")
     if features.price_band == "sweet_spot":
         strengths.append(f"sweet-spot price (INR {features.price_inr:.0f})")
     if features.competition_proxy <= 0.35:
@@ -588,6 +862,12 @@ def build_recommendation_reason(
         )
     elif prob_return >= 0.25:
         cautions.append(f"moderate return risk ({prob_return * 100:.0f}%)")
+    if features.expected_profit_inr < 0:
+        cautions.append(f"negative expected profit (INR {features.expected_profit_inr:.0f})")
+    if not features.price_stability_imputed and features.supplier_price_stability < 0.60:
+        cautions.append("volatile supplier price")
+    if not features.delivery_imputed and features.estimated_delivery_days >= 8:
+        cautions.append(f"slow delivery ({features.estimated_delivery_days}d)")
     if features.competition_proxy >= 0.70:
         cautions.append("high competition")
     if features.margin_percent < 15.0:
@@ -668,6 +948,9 @@ def _build_training_dataset(
 
     latest_metrics = _latest_metrics_by_product(db)
     category_return_stats = get_category_return_stats(db)
+    feedback_stats = get_discovery_feedback_stats(db)
+    price_history_map, delivery_map = _price_history_by_product(db)
+    cpa_map = _ad_cpa_by_product(db)
     active_products = db.execute(select(Product)).scalars().all()
     category_counts: Counter[str] = Counter(
         (p.category or "").strip().lower() for p in active_products
@@ -719,6 +1002,10 @@ def _build_training_dataset(
             trend_score=trend_score,
             category_return_stats=loo_stats,
             category_counts=category_counts,
+            supplier_price_history_prices=price_history_map.get(product.id),
+            estimated_delivery_days=delivery_map.get(product.id),
+            ad_cost_inr=cpa_map.get(product.id),
+            feedback_stats=feedback_stats,
         )
         X_rows.append(_features_to_array(feats))
         y_sale_list.append(is_sale)
@@ -998,6 +1285,9 @@ def recommend_weekly_products(
 
     latest_metrics = _latest_metrics_by_product(db)
     category_return_stats = get_category_return_stats(db)
+    feedback_stats = get_discovery_feedback_stats(db)
+    price_history_map, delivery_map = _price_history_by_product(db)
+    cpa_map = _ad_cpa_by_product(db)
     category_counts: Counter[str] = Counter(
         (p.category or "").strip().lower() for p in products
     )
@@ -1035,6 +1325,10 @@ def recommend_weekly_products(
             trend_score=trend_score,
             category_return_stats=category_return_stats,
             category_counts=category_counts,
+            supplier_price_history_prices=price_history_map.get(product.id),
+            estimated_delivery_days=delivery_map.get(product.id),
+            ad_cost_inr=cpa_map.get(product.id),
+            feedback_stats=feedback_stats,
         )
         rule_score, rule_prob_sale, rule_prob_return, breakdown = score_rule_based(feats)
         feature_rows.append(_features_to_array(feats))
@@ -1068,7 +1362,14 @@ def recommend_weekly_products(
             prob_return = rule_p_ret
 
         promo_score, base_score, return_penalty, high_risk = compute_promotion_score(
-            prob_sale, prob_return, margin_pct
+            prob_sale,
+            prob_return,
+            margin_pct,
+            expected_profit_inr=feats.expected_profit_inr,
+            supplier_price_stability=feats.supplier_price_stability,
+            estimated_delivery_days=feats.estimated_delivery_days,
+            feedback_approval_rate=feats.feedback_approval_rate,
+            feedback_decision_count=feats.feedback_decision_count,
         )
         if promo_score < min_score:
             continue

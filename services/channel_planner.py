@@ -2,11 +2,11 @@
 
 Ranks five promotion channels per product using product category priors and
 real historical outcomes (clicks, chats, orders) logged in ``channel_results``:
-    - instagram_reels           (Instagram Reels)
-    - whatsapp_status_broadcast (WhatsApp status and broadcast)
-    - facebook_groups           (Facebook groups)
-    - youtube_shorts            (YouTube Shorts)
-    - meta_ads                  (Meta ads)
+    - instagram_reels  (Instagram Reels)
+    - storefront_direct (Storefront direct & SEO)
+    - facebook_groups  (Facebook groups)
+    - youtube_shorts   (YouTube Shorts)
+    - meta_ads         (Meta ads)
 
 Safety policy:
     This module ONLY produces recommendations and approvable weekly plans.
@@ -35,7 +35,7 @@ from services.relevance import INDIAN_STATE_CODES, parse_states
 
 ChannelId = Literal[
     "instagram_reels",
-    "whatsapp_status_broadcast",
+    "storefront_direct",
     "facebook_groups",
     "youtube_shorts",
     "meta_ads",
@@ -45,7 +45,7 @@ PlanStatus = Literal["pending_approval", "approved", "rejected"]
 
 CHANNELS: tuple[ChannelId, ...] = (
     "instagram_reels",
-    "whatsapp_status_broadcast",
+    "storefront_direct",
     "facebook_groups",
     "youtube_shorts",
     "meta_ads",
@@ -55,31 +55,31 @@ CHANNEL_METADATA: dict[ChannelId, dict[str, object]] = {
     "instagram_reels": {
         "display_name": "Instagram Reels",
         "manual_only": True,
-        "recommended_action": "Post a short 15-30s styling/unboxing Reel with price range & WhatsApp CTA.",
+        "recommended_action": "Post a short 15-30s styling/unboxing Reel with price range & storefront link.",
         "safety_note": "Publish manually; keep captions authentic and avoid repetitive tag spam.",
     },
-    "whatsapp_status_broadcast": {
-        "display_name": "WhatsApp status and broadcast",
+    "storefront_direct": {
+        "display_name": "Storefront direct & SEO",
         "manual_only": True,
-        "recommended_action": "Share 2-3 clear product photos/video on Status and one opted-in broadcast update.",
-        "safety_note": "Send ONLY to opted-in contacts. Do not spam or message cold numbers.",
+        "recommended_action": "Feature on your storefront homepage, optimize SEO title/alt text, and email opted-in buyers.",
+        "safety_note": "Send updates ONLY to opted-in storefront subscribers; no cold spam.",
     },
     "facebook_groups": {
         "display_name": "Facebook groups",
         "manual_only": True,
-        "recommended_action": "Share a helpful product post in relevant groups you already belong to.",
+        "recommended_action": "Share a helpful product post with your storefront link in groups you already belong to.",
         "safety_note": "Do NOT auto-join groups or spam. Post manually and follow each group's rules.",
     },
     "youtube_shorts": {
         "display_name": "YouTube Shorts",
         "manual_only": True,
-        "recommended_action": "Upload a crisp vertical showcase Short with pinned comment pointing to order inquiry.",
+        "recommended_action": "Upload a crisp vertical showcase Short with pinned comment linking to your storefront page.",
         "safety_note": "Publish manually with accurate title/description; avoid misleading claims.",
     },
     "meta_ads": {
         "display_name": "Meta ads",
         "manual_only": False,
-        "recommended_action": "Run a small Click-to-WhatsApp test ad targeting the suggested audience segment.",
+        "recommended_action": "Run a small conversion/traffic ad driving to your storefront product page.",
         "safety_note": "Requires your manual approval before any budget is spent in Ads Manager.",
     },
 }
@@ -89,11 +89,12 @@ _CHANNEL_ALIASES: dict[str, ChannelId] = {
     "instagram reels": "instagram_reels",
     "instagram": "instagram_reels",
     "ig_reels": "instagram_reels",
-    "whatsapp_status_broadcast": "whatsapp_status_broadcast",
-    "whatsapp status and broadcast": "whatsapp_status_broadcast",
-    "whatsapp status": "whatsapp_status_broadcast",
-    "whatsapp broadcast": "whatsapp_status_broadcast",
-    "whatsapp": "whatsapp_status_broadcast",
+    "storefront_direct": "storefront_direct",
+    "storefront direct": "storefront_direct",
+    "storefront direct & seo": "storefront_direct",
+    "storefront": "storefront_direct",
+    "seo": "storefront_direct",
+    "email": "storefront_direct",
     "facebook_groups": "facebook_groups",
     "facebook groups": "facebook_groups",
     "facebook": "facebook_groups",
@@ -155,7 +156,7 @@ _GEO_LANGUAGES: dict[str, list[str]] = {
 # Prior channel affinities (0-1) per normalized category keyword.
 _DEFAULT_AFFINITIES: dict[ChannelId, float] = {
     "instagram_reels": 0.72,
-    "whatsapp_status_broadcast": 0.78,
+    "storefront_direct": 0.78,
     "facebook_groups": 0.62,
     "youtube_shorts": 0.65,
     "meta_ads": 0.68,
@@ -164,98 +165,98 @@ _DEFAULT_AFFINITIES: dict[ChannelId, float] = {
 _CATEGORY_AFFINITIES: dict[str, dict[ChannelId, float]] = {
     "sarees": {
         "instagram_reels": 0.85,
-        "whatsapp_status_broadcast": 0.84,
+        "storefront_direct": 0.84,
         "facebook_groups": 0.68,
         "youtube_shorts": 0.72,
         "meta_ads": 0.80,
     },
     "women ethnic": {
         "instagram_reels": 0.86,
-        "whatsapp_status_broadcast": 0.82,
+        "storefront_direct": 0.82,
         "facebook_groups": 0.64,
         "youtube_shorts": 0.70,
         "meta_ads": 0.78,
     },
     "kurtis": {
         "instagram_reels": 0.86,
-        "whatsapp_status_broadcast": 0.82,
+        "storefront_direct": 0.82,
         "facebook_groups": 0.64,
         "youtube_shorts": 0.72,
         "meta_ads": 0.78,
     },
     "jewellery": {
         "instagram_reels": 0.88,
-        "whatsapp_status_broadcast": 0.76,
+        "storefront_direct": 0.76,
         "facebook_groups": 0.58,
         "youtube_shorts": 0.74,
         "meta_ads": 0.75,
     },
     "home decor": {
         "instagram_reels": 0.80,
-        "whatsapp_status_broadcast": 0.74,
+        "storefront_direct": 0.74,
         "facebook_groups": 0.72,
         "youtube_shorts": 0.78,
         "meta_ads": 0.70,
     },
     "kitchenware": {
         "instagram_reels": 0.70,
-        "whatsapp_status_broadcast": 0.80,
+        "storefront_direct": 0.80,
         "facebook_groups": 0.75,
         "youtube_shorts": 0.82,
         "meta_ads": 0.66,
     },
     "stationery": {
         "instagram_reels": 0.68,
-        "whatsapp_status_broadcast": 0.84,
+        "storefront_direct": 0.84,
         "facebook_groups": 0.78,
         "youtube_shorts": 0.70,
         "meta_ads": 0.58,
     },
     "kids wear": {
         "instagram_reels": 0.74,
-        "whatsapp_status_broadcast": 0.84,
+        "storefront_direct": 0.84,
         "facebook_groups": 0.76,
         "youtube_shorts": 0.62,
         "meta_ads": 0.72,
     },
     "men ethnic": {
         "instagram_reels": 0.78,
-        "whatsapp_status_broadcast": 0.76,
+        "storefront_direct": 0.76,
         "facebook_groups": 0.60,
         "youtube_shorts": 0.68,
         "meta_ads": 0.76,
     },
     "party wear": {
         "instagram_reels": 0.90,
-        "whatsapp_status_broadcast": 0.72,
+        "storefront_direct": 0.72,
         "facebook_groups": 0.54,
         "youtube_shorts": 0.76,
         "meta_ads": 0.82,
     },
     "western wear": {
         "instagram_reels": 0.90,
-        "whatsapp_status_broadcast": 0.70,
+        "storefront_direct": 0.70,
         "facebook_groups": 0.52,
         "youtube_shorts": 0.78,
         "meta_ads": 0.80,
     },
     "rainwear": {
         "instagram_reels": 0.66,
-        "whatsapp_status_broadcast": 0.82,
+        "storefront_direct": 0.82,
         "facebook_groups": 0.74,
         "youtube_shorts": 0.72,
         "meta_ads": 0.76,
     },
     "beauty": {
         "instagram_reels": 0.88,
-        "whatsapp_status_broadcast": 0.72,
+        "storefront_direct": 0.72,
         "facebook_groups": 0.55,
         "youtube_shorts": 0.82,
         "meta_ads": 0.76,
     },
     "electronics": {
         "instagram_reels": 0.72,
-        "whatsapp_status_broadcast": 0.68,
+        "storefront_direct": 0.68,
         "facebook_groups": 0.62,
         "youtube_shorts": 0.88,
         "meta_ads": 0.74,
@@ -347,7 +348,7 @@ GLOBAL_POOL_DISCOUNT = 0.25
 LOW_CATEGORY_OBS_THRESHOLD = 5
 ANTI_SPAM_NOTICE = (
     "Manual-approval plan only. Do NOT auto-join Facebook groups, auto-post, "
-    "spam, or message non-opted-in WhatsApp contacts."
+    "spam, or message non-opted-in storefront contacts."
 )
 
 
