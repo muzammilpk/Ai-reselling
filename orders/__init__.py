@@ -1,0 +1,41 @@
+"""Manual dropshipping order management package (no automated supplier purchases)."""
+
+from orders.service import (
+    CreateCustomerOrderRequest,
+    MarkSupplierOrderPlacedRequest,
+    OrderWorkflowResponse,
+    PrePlacementCheckResult,
+    RecordReturnRequest,
+    ShipmentUpdateRequest,
+    SupplierOrderPackage,
+    TrueProfitBreakdown,
+    build_copy_ready_package,
+    compute_true_order_profit,
+    create_customer_order,
+    get_order_detail,
+    list_orders,
+    mark_supplier_order_placed,
+    pre_placement_check,
+    record_order_return,
+    update_shipment_status,
+)
+
+__all__ = [
+    "CreateCustomerOrderRequest",
+    "MarkSupplierOrderPlacedRequest",
+    "OrderWorkflowResponse",
+    "PrePlacementCheckResult",
+    "RecordReturnRequest",
+    "ShipmentUpdateRequest",
+    "SupplierOrderPackage",
+    "TrueProfitBreakdown",
+    "build_copy_ready_package",
+    "compute_true_order_profit",
+    "create_customer_order",
+    "get_order_detail",
+    "list_orders",
+    "mark_supplier_order_placed",
+    "pre_placement_check",
+    "record_order_return",
+    "update_shipment_status",
+]
