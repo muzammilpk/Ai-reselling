@@ -2,7 +2,7 @@
 
 Foundation project for automating a Meesho reselling business in India. Built with **FastAPI**, **SQLite via SQLAlchemy 2.0**, and **Pydantic Settings**.
 
-> **Current status:** Foundation, manual Meesho CSV product importer, and category relevance scorer (editable Indian calendar JSON + daily-cached Google Trends via `pytrends`). No scraping of Meesho is performed.
+> **Current status:** Foundation, manual Meesho CSV product importer, category relevance scorer (editable Indian calendar JSON + daily-cached Google Trends via `pytrends`), and product scoring/weekly promotion recommender (weighted rule-based + XGBoost at 200+ orders). No scraping of Meesho is performed.
 
 ## Project Structure
 
@@ -50,6 +50,7 @@ Contains business logic and manual data ingestion helpers (no Meesho scraping):
 - `csv_importer.py` — Cleans, validates, calculates profit margins, and upserts manually exported Meesho product CSVs into `products` and `product_metrics`.
 - `import_csv_cli.py` — Command-line runner for importing a local CSV export (`python -m services.import_csv_cli`).
 - `relevance.py` — Scores product categories (`season_score` and `trend_score` from `0` to `100`) using `data/indian_calendar.json` and state-level Google Trends data (`pytrends`) cached daily in `trend_cache`.
+- `product_scoring.py` — Ranks products to promote this week with `prob_sale`, `prob_return`, return-risk penalty, and human-readable reasons. Uses weighted rule-based scoring until 200+ labeled orders (`delivered`/`sold`/`returned`/`rto`) exist, then trains and serves native XGBoost models.
 
 Future integrations (WhatsApp Business, Instagram, Meta/Google Ads, Razorpay, Shiprocket, and LLM providers) will live here as well.
 
@@ -63,6 +64,7 @@ Contains `pytest` tests verifying:
 - `test_api.py` — FastAPI application startup lifespan and `/health` endpoint response.
 - `test_csv_importer.py` — CSV cleaning/validation, margin calculation, upsert behavior, dry-run mode, `POST /products/import-csv`, and the CLI importer.
 - `test_relevance.py` — Indian calendar loading, 2–4 week lead-window ramps, state-level Onam/Pongal weighting, daily `trend_cache` hits, stale fallback on rate limits, and `/relevance` endpoints.
+- `test_product_scoring.py` — Feature engineering, return-risk penalty, rule-based score breakdown, XGBoost 200-order gate, real training/prediction on synthetic order history, and `/scoring/*` + `/recommendations/weekly` endpoints.
 
 ## Database Tables
 
@@ -151,4 +153,41 @@ curl "http://127.0.0.1:8000/relevance"
 
 # Trigger daily refresh (set force_refresh=true to bypass today's cache)
 curl -X POST "http://127.0.0.1:8000/relevance/refresh" -H "Content-Type: application/json" -d "{\"states\": [\"IN\", \"IN-KL\", \"IN-TN\"], \"force_refresh\": false}"
+```
+
+## Product Scoring & Weekly Promotion Recommendations
+
+Ranks active products into **"products to promote this week"** with `prob_sale`, `prob_return`, and an explanation (`reason` + full `score_breakdown`).
+
+### Features (8)
+| Feature | Source / Formula | Rule Weight |
+| --- | --- | --- |
+| `margin_percent` | Profit margin % of selling price (scaled to 60% target) | `+0.22` |
+| `rating` | Latest `product_metrics.rating` (neutral `3.5` if missing) | `+0.16` |
+| `review_count` | Log-scaled latest `product_metrics.reviews_count` | `+0.10` |
+| `season_score` | Indian calendar relevance (`0–100`) | `+0.18` |
+| `trend_score` | Cached Google Trends score (`0–100`, neutral `50` if unavailable) | `+0.14` |
+| `price_band` | `budget` (<₹300), `sweet_spot` (₹300–699), `mid` (₹700–1299), `premium` (₹1300+) | `+0.08` |
+| `competition_proxy` | `0.6 * catalog_density + 0.4 * log10(reviews+1)/4` | `-0.12` |
+| `category_return_rate` | Bayesian-smoothed `(returned + rto) / total_labeled_orders` from your own `orders` history | `-0.30` |
+
+### Promotion Score & Return-Risk Penalty
+- `base_score = 100 * (0.60 * prob_sale + 0.40 * clamp(margin_percent / 60, 0, 1))`
+- `return_penalty = 55 * prob_return`, plus an extra steep penalty up to `+15` when `prob_return >= 0.35` (`high_return_risk = true`)
+- `promotion_score = clamp(base_score - return_penalty, 0, 100)`
+
+### Rule-Based vs XGBoost Mode
+- **Below 200 labeled orders** (`delivered`/`sold`/`returned`/`rto`): automatically uses `rule_based` mode.
+- **At 200+ labeled orders** (with both sale and return/RTO outcomes): trains two native XGBoost binary classifiers (`sale_model.json`, `return_model.json`) using leave-one-out category return rates to prevent target leakage, saves them under `data/models/`, and switches `mode="auto"` to `xgboost`.
+
+**API Endpoints:**
+```powershell
+# Check active scoring mode, order count, and XGBoost readiness
+curl "http://127.0.0.1:8000/scoring/status"
+
+# Train XGBoost once >= 200 labeled orders exist
+curl -X POST "http://127.0.0.1:8000/scoring/train"
+
+# Get ranked weekly recommendations with reasons & full score breakdown
+curl "http://127.0.0.1:8000/recommendations/weekly?limit=10&states=IN,IN-KL"
 ```

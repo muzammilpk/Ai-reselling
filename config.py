@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     trends_timeframe: str = "today 3-m"
     trends_min_delay_seconds: float = 2.0
 
+    # Product Scoring Model (Rule-Based + XGBoost)
+    scoring_min_training_orders: int = 200
+    scoring_model_dir: str = "data/models"
+
     # LLM / AI Providers
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None

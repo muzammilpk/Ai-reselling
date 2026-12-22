@@ -17,13 +17,14 @@ env/
 .env
 .env.local
 
-# SQLite databases
+# SQLite databases & local trained model artifacts
 *.db
 *.sqlite
 *.sqlite3
 *.db-journal
 *.db-wal
 *.db-shm
+data/models/
 
 # Testing & tooling
 .pytest_cache/

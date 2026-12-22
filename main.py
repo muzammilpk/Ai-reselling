@@ -3,6 +3,8 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from typing import Literal
+
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -13,6 +15,14 @@ from services.csv_importer import (
     CSVFormatError,
     ImportResult,
     import_products_csv_bytes,
+)
+from services.product_scoring import (
+    ScoringStatusResponse,
+    TrainingResult,
+    WeeklyRecommendationsResponse,
+    get_scoring_status,
+    recommend_weekly_products,
+    train_xgboost_models,
 )
 from services.relevance import (
     CategoryRelevanceResult,
@@ -38,6 +48,12 @@ class RelevanceRefreshRequest(BaseModel):
     categories: list[str] | None = None
     states: list[str] | None = None
     force_refresh: bool = False
+
+
+class ScoringTrainRequest(BaseModel):
+    """Optional parameters for triggering XGBoost model training."""
+
+    states: list[str] | None = None
 
 
 @asynccontextmanager
@@ -182,6 +198,69 @@ def create_app() -> FastAPI:
                 categories=req.categories,
                 states=req.states,
                 force_refresh=req.force_refresh,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.get(
+        "/scoring/status",
+        response_model=ScoringStatusResponse,
+        tags=["scoring"],
+    )
+    def scoring_status(
+        db: Session = Depends(get_db),
+    ) -> ScoringStatusResponse:
+        """Report active scoring mode, labeled order readiness, and model metrics."""
+        return get_scoring_status(db)
+
+    @application.post(
+        "/scoring/train",
+        response_model=TrainingResult,
+        tags=["scoring"],
+    )
+    def train_scoring_model(
+        payload: ScoringTrainRequest | None = None,
+        db: Session = Depends(get_db),
+    ) -> TrainingResult:
+        """Train XGBoost sale/return models once at least 200 labeled orders exist."""
+        req = payload or ScoringTrainRequest()
+        try:
+            return train_xgboost_models(db, states=req.states)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.get(
+        "/recommendations/weekly",
+        response_model=WeeklyRecommendationsResponse,
+        tags=["scoring"],
+    )
+    def weekly_recommendations(
+        limit: int = Query(default=10, ge=1, le=100),
+        states: str | None = Query(
+            default=None,
+            description="Comma-separated Indian regions/states (e.g. 'IN,IN-KL').",
+        ),
+        mode: Literal["auto", "rule_based", "xgboost"] = Query(
+            default="auto",
+            description="Use 'auto' (XGBoost once trained & >=200 orders), 'rule_based', or 'xgboost'.",
+        ),
+        min_score: float = Query(default=0.0, ge=0.0, le=100.0),
+        db: Session = Depends(get_db),
+    ) -> WeeklyRecommendationsResponse:
+        """Return ranked list of products to promote this week with explanations."""
+        try:
+            return recommend_weekly_products(
+                db,
+                limit=limit,
+                states=states,
+                mode=mode,
+                min_score=min_score,
             )
         except ValueError as exc:
             raise HTTPException(
