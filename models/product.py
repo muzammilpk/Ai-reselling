@@ -38,8 +38,12 @@ class Product(TimestampMixin, Base):
     description: Mapped[str | None] = mapped_column(Text)
     category: Mapped[str | None] = mapped_column(String(100), index=True)
     supplier_name: Mapped[str | None] = mapped_column(String(150))
+    image_url: Mapped[str | None] = mapped_column(String(500))
+    return_policy: Mapped[str | None] = mapped_column(String(255))
     cost_price_inr: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     selling_price_inr: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    margin_inr: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    margin_percent: Mapped[float | None] = mapped_column(Float)
     shipping_cost_inr: Mapped[Decimal] = mapped_column(
         Numeric(10, 2), nullable=False, default=Decimal("0.00")
     )

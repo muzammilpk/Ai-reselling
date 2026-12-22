@@ -2,7 +2,7 @@
 
 Foundation project for automating a Meesho reselling business in India. Built with **FastAPI**, **SQLite via SQLAlchemy 2.0**, and **Pydantic Settings**.
 
-> **Current status:** Foundation only. No business features, agent workflows, API integrations, or dashboard views are implemented yet.
+> **Current status:** Foundation plus manual Meesho CSV product importer (API upload endpoint + CLI). No scraping is performed.
 
 ## Project Structure
 
@@ -45,7 +45,11 @@ Defines the SQLAlchemy 2.0 ORM schema across modular files:
 Reserved for future AI agent modules (for example: product research, pricing optimization, customer chat handling, ad optimization, and social content generation). Currently contains only `__init__.py`.
 
 ### `/services`
-Reserved for future business logic and third-party API integrations (Meesho, WhatsApp Business, Instagram, Meta/Google Ads, Razorpay, Shiprocket, and LLM providers). Currently contains only `__init__.py`.
+Contains business logic and manual data ingestion helpers (no Meesho scraping):
+- `csv_importer.py` — Cleans, validates, calculates profit margins, and upserts manually exported Meesho product CSVs into `products` and `product_metrics`.
+- `import_csv_cli.py` — Command-line runner for importing a local CSV export (`python -m services.import_csv_cli`).
+
+Future integrations (WhatsApp Business, Instagram, Meta/Google Ads, Razorpay, Shiprocket, and LLM providers) will live here as well.
 
 ### `/dashboard`
 Reserved for future dashboard routes, templates, and reporting views to monitor product performance, orders, conversations, campaigns, and content posts. Currently contains only `__init__.py`.
@@ -53,8 +57,9 @@ Reserved for future dashboard routes, templates, and reporting views to monitor 
 ### `/tests`
 Contains `pytest` tests verifying:
 - `test_config.py` — Default settings and environment-variable loading for API keys.
-- `test_database.py` — Creation of all 8 tables, SQLite foreign-key enforcement, CRUD relationships, unique constraints, and cascade/restrict delete rules.
+- `test_database.py` — Creation of all 8 tables, SQLite foreign-key enforcement, legacy column migration, CRUD relationships, unique constraints, and cascade/restrict delete rules.
 - `test_api.py` — FastAPI application startup lifespan and `/health` endpoint response.
+- `test_csv_importer.py` — CSV cleaning/validation, margin calculation, upsert behavior, dry-run mode, `POST /products/import-csv`, and the CLI importer.
 
 ## Database Tables
 
@@ -97,4 +102,28 @@ Verify it is running by visiting `http://127.0.0.1:8000/health`.
 
 ```powershell
 pytest
+```
+
+## Importing Meesho Products from CSV (Manual Export Only)
+
+This project never scrapes Meesho. Export your product data manually as a UTF-8 CSV with these required columns (header names are case-insensitive and spaces/hyphens are normalized):
+
+`name`, `category`, `supplier_price`, `my_selling_price`, `rating`, `review_count`, `image_url`, `return_policy`
+
+Margin calculation (stored on `products` alongside `image_url` and `return_policy`):
+- `margin_inr = my_selling_price - supplier_price`
+- `margin_percent = (margin_inr / my_selling_price) * 100`
+
+Existing products matching `(name, category)` case-insensitively are updated, and a `product_metrics` snapshot (`source="csv_import"`) is recorded whenever `rating` or `review_count` is present.
+
+**Via CLI:**
+```powershell
+python -m services.import_csv_cli path\to\products.csv
+python -m services.import_csv_cli path\to\products.csv --dry-run
+```
+
+**Via FastAPI upload endpoint:**
+```powershell
+curl -X POST "http://127.0.0.1:8000/products/import-csv" -F "file=@path\to\products.csv"
+# Add ?dry_run=true to validate and preview margins without saving
 ```

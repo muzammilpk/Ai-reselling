@@ -250,3 +250,33 @@ def test_delete_behaviors_cascade_set_null_and_restrict(db_session: Session) -> 
     db_session.delete(customer)
     db_session.commit()
     assert db_session.query(Conversation).count() == 0
+
+
+def test_init_db_migrates_legacy_products_table(tmp_path: Path) -> None:
+    """init_db should safely add new CSV-importer columns to an older SQLite DB."""
+    db_file = tmp_path / "legacy.db"
+    engine = _create_engine(f"sqlite:///{db_file.as_posix()}")
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE products (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        title VARCHAR(255) NOT NULL,
+                        cost_price_inr NUMERIC(10, 2) NOT NULL,
+                        selling_price_inr NUMERIC(10, 2) NOT NULL,
+                        shipping_cost_inr NUMERIC(10, 2) NOT NULL DEFAULT 0,
+                        stock_status VARCHAR(32) NOT NULL DEFAULT 'unknown',
+                        is_active BOOLEAN NOT NULL DEFAULT 1,
+                        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """
+                )
+            )
+        init_db(engine)
+        cols = {col["name"] for col in inspect(engine).get_columns("products")}
+        assert {"image_url", "return_policy", "margin_inr", "margin_percent"} <= cols
+    finally:
+        engine.dispose()

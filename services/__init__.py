@@ -1,6 +1,28 @@
 """Service layer modules for reseller-ai.
 
-Reserved for future business logic and external API integrations (Meesho,
-WhatsApp Business, Instagram, Meta/Google Ads, Razorpay, Shiprocket, and LLM
-providers). No features are implemented yet.
+Contains business logic and manual data importers (no scraping).
 """
+
+from services.csv_importer import (
+    REQUIRED_COLUMNS,
+    CSVFormatError,
+    CleanedProductRow,
+    ImportResult,
+    calculate_margin,
+    clean_and_validate_row,
+    import_products_csv_bytes,
+    import_products_csv_file,
+    import_products_csv_text,
+)
+
+__all__ = [
+    "REQUIRED_COLUMNS",
+    "CSVFormatError",
+    "CleanedProductRow",
+    "ImportResult",
+    "calculate_margin",
+    "clean_and_validate_row",
+    "import_products_csv_bytes",
+    "import_products_csv_file",
+    "import_products_csv_text",
+]

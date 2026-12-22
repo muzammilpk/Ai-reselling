@@ -3,7 +3,7 @@
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from config import get_settings
@@ -57,6 +57,36 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+_PRODUCT_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    ("image_url", "VARCHAR(500)"),
+    ("return_policy", "VARCHAR(255)"),
+    ("margin_inr", "NUMERIC(10, 2)"),
+    ("margin_percent", "FLOAT"),
+)
+
+
+def _apply_sqlite_column_migrations(target_engine: Engine) -> None:
+    """Add newly introduced columns to existing SQLite tables safely."""
+    if not _is_sqlite(str(target_engine.url)):
+        return
+    inspector = inspect(target_engine)
+    if "products" not in inspector.get_table_names():
+        return
+    existing_cols = {col["name"] for col in inspector.get_columns("products")}
+    missing = [
+        (name, ddl)
+        for name, ddl in _PRODUCT_COLUMN_MIGRATIONS
+        if name not in existing_cols
+    ]
+    if not missing:
+        return
+    with target_engine.begin() as conn:
+        for col_name, col_ddl in missing:
+            conn.execute(text(f"ALTER TABLE products ADD COLUMN {col_name} {col_ddl}"))
+
+
 def init_db(target_engine: Engine | None = None) -> None:
-    """Create all registered SQLAlchemy tables if they do not exist."""
-    Base.metadata.create_all(bind=target_engine or engine)
+    """Create all registered SQLAlchemy tables and apply lightweight SQLite migrations."""
+    active_engine = target_engine or engine
+    Base.metadata.create_all(bind=active_engine)
+    _apply_sqlite_column_migrations(active_engine)
