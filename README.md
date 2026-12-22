@@ -2,7 +2,7 @@
 
 Foundation project for automating a Meesho reselling business in India. Built with **FastAPI**, **SQLite via SQLAlchemy 2.0**, and **Pydantic Settings**.
 
-> **Current status:** Foundation plus manual Meesho CSV product importer (API upload endpoint + CLI). No scraping is performed.
+> **Current status:** Foundation, manual Meesho CSV product importer, and category relevance scorer (editable Indian calendar JSON + daily-cached Google Trends via `pytrends`). No scraping of Meesho is performed.
 
 ## Project Structure
 
@@ -28,8 +28,9 @@ reseller-ai/
 Centralized `Settings` class built with `pydantic-settings`. Reads application settings, the database URL, and external API keys from environment variables (and optionally from a local `.env` file). All API keys default to `None` so development and tests run without secrets.
 
 ### `/data`
-Handles database connectivity and lifecycle:
+Handles database connectivity, lifecycle, and editable reference data:
 - `database.py` creates the SQLAlchemy engine, enables SQLite foreign-key enforcement (`PRAGMA foreign_keys=ON`), creates missing parent directories for file-backed SQLite databases, and provides `SessionLocal`, `get_db()` (FastAPI dependency), and `init_db()`.
+- `indian_calendar.json` stores the editable Indian festival and season calendar (Diwali, Eid, Onam, Pongal, Wedding Season, Monsoon, School Reopening, New Year) with 2–4 week demand lead times and category relevance weights.
 
 ### `/models`
 Defines the SQLAlchemy 2.0 ORM schema across modular files:
@@ -48,6 +49,7 @@ Reserved for future AI agent modules (for example: product research, pricing opt
 Contains business logic and manual data ingestion helpers (no Meesho scraping):
 - `csv_importer.py` — Cleans, validates, calculates profit margins, and upserts manually exported Meesho product CSVs into `products` and `product_metrics`.
 - `import_csv_cli.py` — Command-line runner for importing a local CSV export (`python -m services.import_csv_cli`).
+- `relevance.py` — Scores product categories (`season_score` and `trend_score` from `0` to `100`) using `data/indian_calendar.json` and state-level Google Trends data (`pytrends`) cached daily in `trend_cache`.
 
 Future integrations (WhatsApp Business, Instagram, Meta/Google Ads, Razorpay, Shiprocket, and LLM providers) will live here as well.
 
@@ -60,6 +62,7 @@ Contains `pytest` tests verifying:
 - `test_database.py` — Creation of all 8 tables, SQLite foreign-key enforcement, legacy column migration, CRUD relationships, unique constraints, and cascade/restrict delete rules.
 - `test_api.py` — FastAPI application startup lifespan and `/health` endpoint response.
 - `test_csv_importer.py` — CSV cleaning/validation, margin calculation, upsert behavior, dry-run mode, `POST /products/import-csv`, and the CLI importer.
+- `test_relevance.py` — Indian calendar loading, 2–4 week lead-window ramps, state-level Onam/Pongal weighting, daily `trend_cache` hits, stale fallback on rate limits, and `/relevance` endpoints.
 
 ## Database Tables
 
@@ -73,6 +76,7 @@ Contains `pytest` tests verifying:
 | `ad_campaigns` | Paid campaigns on Meta, Google, Meesho, or YouTube with INR budgets and dates. | Optionally links to `products` (`SET NULL`); has many `ad_results`. |
 | `ad_results` | Daily ad performance metrics (impressions, reach, clicks, conversions, spend, revenue, ROAS, CTR, CPC). Unique per `(campaign_id, report_date)`. | Belongs to `ad_campaigns` (`CASCADE` on delete). |
 | `content_posts` | Organic social media posts/reels/shorts with scheduling and engagement metrics. | Optionally links to `products` (`SET NULL`). |
+| `trend_cache` | Daily cached Google Trends scores per `(category_key, geo, timeframe, cache_date)` to avoid rate limits. | Standalone cache table. |
 
 ## Setup
 
@@ -126,4 +130,25 @@ python -m services.import_csv_cli path\to\products.csv --dry-run
 ```powershell
 curl -X POST "http://127.0.0.1:8000/products/import-csv" -F "file=@path\to\products.csv"
 # Add ?dry_run=true to validate and preview margins without saving
+```
+
+## Category Relevance Scoring (Indian Calendar + Google Trends)
+
+Scores each product category with `season_score` (`0–100`) and `trend_score` (`0–100`):
+- **Calendar:** Edit [indian_calendar.json](data/indian_calendar.json) to adjust dates, `lead_time_days` (14–28 days before each event), regional codes (`IN`, `IN-KL`, `IN-TN`, etc.), or `category_weights`.
+- **Google Trends:** Queries India (`IN`) and selected states (default `IN,IN-KL` for all-India and Kerala) via `pytrends`. Responses are cached once per day per `(category, geo, timeframe)` in `trend_cache`, with automatic fallback to the most recent cached score if rate-limited (`429`).
+
+**API Endpoints:**
+```powershell
+# Inspect editable Indian festival/season calendar
+curl "http://127.0.0.1:8000/relevance/calendar"
+
+# Score a single category across India and Kerala
+curl "http://127.0.0.1:8000/relevance?category=Sarees&states=IN,Kerala"
+
+# Score all distinct categories currently in the products table
+curl "http://127.0.0.1:8000/relevance"
+
+# Trigger daily refresh (set force_refresh=true to bypass today's cache)
+curl -X POST "http://127.0.0.1:8000/relevance/refresh" -H "Content-Type: application/json" -d "{\"states\": [\"IN\", \"IN-KL\", \"IN-TN\"], \"force_refresh\": false}"
 ```

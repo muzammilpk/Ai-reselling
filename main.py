@@ -4,6 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from config import get_settings
@@ -12,6 +13,13 @@ from services.csv_importer import (
     CSVFormatError,
     ImportResult,
     import_products_csv_bytes,
+)
+from services.relevance import (
+    CategoryRelevanceResult,
+    IndianCalendar,
+    load_calendar,
+    score_categories_batch,
+    score_category_relevance,
 )
 
 settings = get_settings()
@@ -22,6 +30,14 @@ class UploadImportResponse(ImportResult):
     """Response model for the product CSV upload endpoint."""
 
     filename: str
+
+
+class RelevanceRefreshRequest(BaseModel):
+    """Optional filters for refreshing daily category relevance scores."""
+
+    categories: list[str] | None = None
+    states: list[str] | None = None
+    force_refresh: bool = False
 
 
 @asynccontextmanager
@@ -91,6 +107,87 @@ def create_app() -> FastAPI:
             ) from exc
 
         return UploadImportResponse(filename=filename, **result.model_dump())
+
+    @application.get(
+        "/relevance/calendar",
+        response_model=IndianCalendar,
+        tags=["relevance"],
+    )
+    def get_relevance_calendar() -> IndianCalendar:
+        """Return the editable Indian festival and season calendar."""
+        try:
+            return load_calendar()
+        except (FileNotFoundError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=str(exc),
+            ) from exc
+
+    @application.get(
+        "/relevance",
+        response_model=list[CategoryRelevanceResult],
+        tags=["relevance"],
+    )
+    def get_category_relevance(
+        category: str | None = Query(
+            default=None,
+            description="Single product category to score. Omit to score all catalog categories.",
+        ),
+        states: str | None = Query(
+            default=None,
+            description="Comma-separated Indian regions/states (e.g. 'IN,IN-KL,Tamil Nadu').",
+        ),
+        force_refresh: bool = Query(
+            default=False,
+            description="Bypass today's Google Trends cache and re-fetch live data.",
+        ),
+        db: Session = Depends(get_db),
+    ) -> list[CategoryRelevanceResult]:
+        """Score seasonal and Google Trends relevance (0-100) per category."""
+        try:
+            if category is not None:
+                return [
+                    score_category_relevance(
+                        db,
+                        category,
+                        states=states,
+                        force_refresh=force_refresh,
+                    )
+                ]
+            return score_categories_batch(
+                db,
+                states=states,
+                force_refresh=force_refresh,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.post(
+        "/relevance/refresh",
+        response_model=list[CategoryRelevanceResult],
+        tags=["relevance"],
+    )
+    def refresh_category_relevance(
+        payload: RelevanceRefreshRequest | None = None,
+        db: Session = Depends(get_db),
+    ) -> list[CategoryRelevanceResult]:
+        """Run a daily relevance refresh for catalog or specified categories."""
+        req = payload or RelevanceRefreshRequest()
+        try:
+            return score_categories_batch(
+                db,
+                categories=req.categories,
+                states=req.states,
+                force_refresh=req.force_refresh,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
 
     return application
 

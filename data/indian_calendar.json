@@ -1,0 +1,225 @@
+{
+  "schema_version": "1.0",
+  "description": "Editable Indian festival and season calendar with 2-4 week (14-28 day) demand lead times.",
+  "events": [
+    {
+      "id": "diwali",
+      "name": "Diwali",
+      "type": "festival",
+      "lead_time_days": 28,
+      "regions": ["IN"],
+      "occurrences": [
+        { "start": "2026-11-06", "end": "2026-11-10" },
+        { "start": "2027-10-27", "end": "2027-10-31" },
+        { "start": "2028-10-15", "end": "2028-10-19" }
+      ],
+      "category_weights": {
+        "women ethnic": 1.0,
+        "sarees": 1.0,
+        "kurtis": 1.0,
+        "men ethnic": 0.95,
+        "kids wear": 0.9,
+        "jewellery": 0.95,
+        "home decor": 1.0,
+        "lighting": 1.0,
+        "kitchenware": 0.8,
+        "footwear": 0.75,
+        "beauty": 0.8,
+        "gifts": 0.95,
+        "electronics": 0.75,
+        "accessories": 0.7,
+        "default": 0.25
+      }
+    },
+    {
+      "id": "eid",
+      "name": "Eid",
+      "type": "festival",
+      "lead_time_days": 21,
+      "regions": ["IN"],
+      "occurrences": [
+        { "start": "2026-03-19", "end": "2026-03-21" },
+        { "start": "2026-05-26", "end": "2026-05-28" },
+        { "start": "2027-03-09", "end": "2027-03-11" },
+        { "start": "2027-05-16", "end": "2027-05-18" },
+        { "start": "2028-02-26", "end": "2028-02-28" },
+        { "start": "2028-05-04", "end": "2028-05-06" }
+      ],
+      "category_weights": {
+        "women ethnic": 1.0,
+        "kurtis": 0.95,
+        "sarees": 0.9,
+        "men ethnic": 0.95,
+        "kids wear": 0.9,
+        "jewellery": 0.9,
+        "footwear": 0.8,
+        "bags": 0.7,
+        "beauty": 0.85,
+        "perfumes": 0.9,
+        "home decor": 0.75,
+        "gifts": 0.85,
+        "default": 0.2
+      }
+    },
+    {
+      "id": "onam",
+      "name": "Onam",
+      "type": "festival",
+      "lead_time_days": 21,
+      "regions": ["IN-KL"],
+      "occurrences": [
+        { "start": "2026-08-17", "end": "2026-08-26" },
+        { "start": "2027-09-03", "end": "2027-09-12" },
+        { "start": "2028-08-23", "end": "2028-09-01" }
+      ],
+      "category_weights": {
+        "sarees": 1.0,
+        "kasavu": 1.0,
+        "women ethnic": 1.0,
+        "men ethnic": 0.95,
+        "mundu": 1.0,
+        "kids wear": 0.9,
+        "jewellery": 0.9,
+        "home decor": 0.85,
+        "kitchenware": 0.75,
+        "footwear": 0.7,
+        "gifts": 0.8,
+        "default": 0.2
+      }
+    },
+    {
+      "id": "pongal",
+      "name": "Pongal",
+      "type": "festival",
+      "lead_time_days": 21,
+      "regions": ["IN-TN"],
+      "occurrences": [
+        { "start": "2026-01-14", "end": "2026-01-17" },
+        { "start": "2027-01-14", "end": "2027-01-17" },
+        { "start": "2028-01-14", "end": "2028-01-17" }
+      ],
+      "category_weights": {
+        "sarees": 1.0,
+        "women ethnic": 0.95,
+        "men ethnic": 0.9,
+        "kids wear": 0.85,
+        "jewellery": 0.85,
+        "kitchenware": 0.9,
+        "home decor": 0.85,
+        "footwear": 0.65,
+        "default": 0.2
+      }
+    },
+    {
+      "id": "wedding_season",
+      "name": "Wedding Season",
+      "type": "season",
+      "lead_time_days": 28,
+      "regions": ["IN"],
+      "occurrences": [
+        { "start": "2026-04-15", "end": "2026-06-15" },
+        { "start": "2026-11-15", "end": "2027-02-28" },
+        { "start": "2027-04-15", "end": "2027-06-15" },
+        { "start": "2027-11-15", "end": "2028-02-28" },
+        { "start": "2028-04-15", "end": "2028-06-15" },
+        { "start": "2028-11-15", "end": "2029-02-28" }
+      ],
+      "category_weights": {
+        "sarees": 1.0,
+        "lehengas": 1.0,
+        "women ethnic": 1.0,
+        "men ethnic": 0.95,
+        "jewellery": 1.0,
+        "footwear": 0.85,
+        "bags": 0.8,
+        "beauty": 0.9,
+        "kids wear": 0.8,
+        "gifts": 0.85,
+        "accessories": 0.75,
+        "default": 0.15
+      }
+    },
+    {
+      "id": "monsoon",
+      "name": "Monsoon",
+      "type": "season",
+      "lead_time_days": 14,
+      "regions": ["IN"],
+      "occurrences": [
+        { "start": "2026-06-01", "end": "2026-09-30" },
+        { "start": "2027-06-01", "end": "2027-09-30" },
+        { "start": "2028-06-01", "end": "2028-09-30" }
+      ],
+      "category_weights": {
+        "rainwear": 1.0,
+        "umbrellas": 1.0,
+        "footwear": 0.9,
+        "sandals": 0.9,
+        "waterproof bags": 0.95,
+        "bags": 0.7,
+        "home care": 0.75,
+        "mosquito nets": 0.85,
+        "synthetic sarees": 0.7,
+        "kurtis": 0.55,
+        "kitchenware": 0.6,
+        "default": 0.15
+      }
+    },
+    {
+      "id": "school_reopening",
+      "name": "School Reopening",
+      "type": "season",
+      "lead_time_days": 21,
+      "regions": ["IN"],
+      "occurrences": [
+        { "start": "2026-04-01", "end": "2026-04-15" },
+        { "start": "2026-05-25", "end": "2026-06-20" },
+        { "start": "2027-04-01", "end": "2027-04-15" },
+        { "start": "2027-05-25", "end": "2027-06-20" },
+        { "start": "2028-04-01", "end": "2028-04-15" },
+        { "start": "2028-05-25", "end": "2028-06-20" }
+      ],
+      "category_weights": {
+        "school bags": 1.0,
+        "bags": 0.85,
+        "stationery": 1.0,
+        "water bottles": 0.95,
+        "lunch boxes": 0.95,
+        "kids footwear": 0.95,
+        "footwear": 0.75,
+        "kids wear": 0.9,
+        "rainwear": 0.75,
+        "umbrellas": 0.7,
+        "default": 0.1
+      }
+    },
+    {
+      "id": "new_year",
+      "name": "New Year",
+      "type": "festival",
+      "lead_time_days": 14,
+      "regions": ["IN"],
+      "occurrences": [
+        { "start": "2026-12-26", "end": "2027-01-02" },
+        { "start": "2027-12-26", "end": "2028-01-02" },
+        { "start": "2028-12-26", "end": "2029-01-02" }
+      ],
+      "category_weights": {
+        "party wear": 1.0,
+        "western wear": 0.95,
+        "dresses": 0.95,
+        "jewellery": 0.85,
+        "beauty": 0.9,
+        "gifts": 0.9,
+        "home decor": 0.8,
+        "lighting": 0.75,
+        "footwear": 0.8,
+        "bags": 0.75,
+        "accessories": 0.8,
+        "winter wear": 0.85,
+        "stationery": 0.7,
+        "default": 0.2
+      }
+    }
+  ]
+}

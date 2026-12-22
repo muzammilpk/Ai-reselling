@@ -9,6 +9,7 @@ from models.customer import Conversation, Customer
 from models.marketing import AdCampaign, AdResult
 from models.order import Order
 from models.product import Product, ProductMetric
+from models.relevance import TrendCache
 
 __all__ = [
     "AdCampaign",
@@ -21,4 +22,5 @@ __all__ = [
     "Product",
     "ProductMetric",
     "TimestampMixin",
+    "TrendCache",
 ]

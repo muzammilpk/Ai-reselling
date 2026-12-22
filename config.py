@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "sqlite:///./data/reseller_ai.db"
 
+    # Relevance Scoring (Calendar + Google Trends)
+    calendar_json_path: str = "data/indian_calendar.json"
+    trends_default_states: str = "IN,IN-KL"
+    trends_timeframe: str = "today 3-m"
+    trends_min_delay_seconds: float = 2.0
+
     # LLM / AI Providers
     openai_api_key: str | None = None
     anthropic_api_key: str | None = None

@@ -30,6 +30,7 @@ EXPECTED_TABLES = {
     "ad_campaigns",
     "ad_results",
     "content_posts",
+    "trend_cache",
 }
 
 
