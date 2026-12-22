@@ -4,6 +4,7 @@ Importing this package registers all database tables on ``Base.metadata``.
 """
 
 from models.base import Base, TimestampMixin
+from models.channel import ChannelPlan, ChannelResult
 from models.content import ContentPost
 from models.customer import Conversation, Customer
 from models.marketing import AdCampaign, AdResult
@@ -15,6 +16,8 @@ __all__ = [
     "AdCampaign",
     "AdResult",
     "Base",
+    "ChannelPlan",
+    "ChannelResult",
     "ContentPost",
     "Conversation",
     "Customer",

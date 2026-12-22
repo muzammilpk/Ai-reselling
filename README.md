@@ -2,7 +2,7 @@
 
 Foundation project for automating a Meesho reselling business in India. Built with **FastAPI**, **SQLite via SQLAlchemy 2.0**, and **Pydantic Settings**.
 
-> **Current status:** Foundation, manual Meesho CSV product importer, category relevance scorer (editable Indian calendar JSON + daily-cached Google Trends via `pytrends`), and product scoring/weekly promotion recommender (weighted rule-based + XGBoost at 200+ orders). No scraping of Meesho is performed.
+> **Current status:** Foundation, manual Meesho CSV product importer, category relevance scorer (editable Indian calendar JSON + daily-cached Google Trends via `pytrends`), product scoring/weekly promotion recommender (weighted rule-based + XGBoost at 200+ orders), and Thompson Sampling channel planner with audience segments and manual-approval weekly plans. No scraping, auto-joining, or spam is performed.
 
 ## Project Structure
 
@@ -51,6 +51,7 @@ Contains business logic and manual data ingestion helpers (no Meesho scraping):
 - `import_csv_cli.py` — Command-line runner for importing a local CSV export (`python -m services.import_csv_cli`).
 - `relevance.py` — Scores product categories (`season_score` and `trend_score` from `0` to `100`) using `data/indian_calendar.json` and state-level Google Trends data (`pytrends`) cached daily in `trend_cache`.
 - `product_scoring.py` — Ranks products to promote this week with `prob_sale`, `prob_return`, return-risk penalty, and human-readable reasons. Uses weighted rule-based scoring until 200+ labeled orders (`delivered`/`sold`/`returned`/`rto`) exist, then trains and serves native XGBoost models.
+- `channel_planner.py` — Ranks 5 promotion channels (`instagram_reels`, `whatsapp_status_broadcast`, `facebook_groups`, `youtube_shorts`, `meta_ads`) using Beta-Bernoulli Thompson Sampling on past clicks/chats/orders, suggests Indian audience segments, and saves approvable weekly channel plans (never auto-joins groups or spams).
 
 Future integrations (WhatsApp Business, Instagram, Meta/Google Ads, Razorpay, Shiprocket, and LLM providers) will live here as well.
 
@@ -65,6 +66,7 @@ Contains `pytest` tests verifying:
 - `test_csv_importer.py` — CSV cleaning/validation, margin calculation, upsert behavior, dry-run mode, `POST /products/import-csv`, and the CLI importer.
 - `test_relevance.py` — Indian calendar loading, 2–4 week lead-window ramps, state-level Onam/Pongal weighting, daily `trend_cache` hits, stale fallback on rate limits, and `/relevance` endpoints.
 - `test_product_scoring.py` — Feature engineering, return-risk penalty, rule-based score breakdown, XGBoost 200-order gate, real training/prediction on synthetic order history, and `/scoring/*` + `/recommendations/weekly` endpoints.
+- `test_channel_planner.py` — Channel alias normalization, audience segment suggestions, Thompson Sampling shift toward winning channels, anti-spam manual approval workflow, and `/channels/*` endpoints.
 
 ## Database Tables
 
@@ -79,6 +81,8 @@ Contains `pytest` tests verifying:
 | `ad_results` | Daily ad performance metrics (impressions, reach, clicks, conversions, spend, revenue, ROAS, CTR, CPC). Unique per `(campaign_id, report_date)`. | Belongs to `ad_campaigns` (`CASCADE` on delete). |
 | `content_posts` | Organic social media posts/reels/shorts with scheduling and engagement metrics. | Optionally links to `products` (`SET NULL`). |
 | `trend_cache` | Daily cached Google Trends scores per `(category_key, geo, timeframe, cache_date)` to avoid rate limits. | Standalone cache table. |
+| `channel_results` | Logged promotion outcomes (`posts_count`, `clicks`, `chats`, `orders`, spend/revenue) per channel & category for Thompson Sampling. | Optionally links to `products` (`SET NULL`). |
+| `channel_plans` | Saved weekly channel plans (`pending_approval`, `approved`, `rejected`) with audience segments and manual-only safety notes. | Standalone plan table. |
 
 ## Setup
 
@@ -190,4 +194,32 @@ curl -X POST "http://127.0.0.1:8000/scoring/train"
 
 # Get ranked weekly recommendations with reasons & full score breakdown
 curl "http://127.0.0.1:8000/recommendations/weekly?limit=10&states=IN,IN-KL"
+```
+
+## Channel Recommendations & Weekly Plan (Thompson Sampling)
+
+Ranks 5 channels per product using category priors updated by real clicks, chats, and orders logged in `channel_results`:
+- **Instagram Reels** (`instagram_reels`)
+- **WhatsApp status and broadcast** (`whatsapp_status_broadcast`)
+- **Facebook groups** (`facebook_groups`) — manual posting guidance only
+- **YouTube Shorts** (`youtube_shorts`)
+- **Meta ads** (`meta_ads`)
+
+Every product also gets suggested Indian audience segments (`age_range`, `gender`, `interests`, `states`, `languages`, and pricing notes).
+
+**Anti-spam safety:** Never auto-joins Facebook groups, auto-posts, or blasts cold WhatsApp contacts. Every generated weekly plan starts in `pending_approval` status until you explicitly approve or reject it.
+
+**API Endpoints:**
+```powershell
+# Log observed outcomes so the Thompson Sampling bandit shifts effort to winners
+curl -X POST "http://127.0.0.1:8000/channels/results" -H "Content-Type: application/json" -d "{\"category\": \"Sarees\", \"channel\": \"whatsapp_status_broadcast\", \"posts_count\": 1, \"clicks\": 35, \"chats\": 12, \"orders\": 4}"
+
+# Rank channels & suggest audience segments for one product
+curl "http://127.0.0.1:8000/channels/recommend/1?states=IN-KL,IN-TN"
+
+# Generate a weekly channel plan (saved as pending_approval)
+curl -X POST "http://127.0.0.1:8000/channels/plans/weekly" -H "Content-Type: application/json" -d "{\"limit\": 5, \"states\": [\"IN\", \"IN-KL\"]}"
+
+# Approve or reject a saved plan
+curl -X POST "http://127.0.0.1:8000/channels/plans/1/approve" -H "Content-Type: application/json" -d "{\"approval_notes\": \"Approved\"}"
 ```

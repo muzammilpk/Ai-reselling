@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from datetime import date
 from typing import Literal
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile, status
@@ -11,6 +12,20 @@ from sqlalchemy.orm import Session
 
 from config import get_settings
 from data.database import get_db, init_db
+from services.channel_planner import (
+    ChannelResultCreate,
+    ChannelResultRead,
+    PlanStatus,
+    ProductChannelPlan,
+    WeeklyChannelPlanPayload,
+    generate_weekly_channel_plan,
+    get_channel_plan,
+    list_channel_plans,
+    list_channel_results,
+    log_channel_result,
+    recommend_channels_for_product,
+    review_channel_plan,
+)
 from services.csv_importer import (
     CSVFormatError,
     ImportResult,
@@ -54,6 +69,22 @@ class ScoringTrainRequest(BaseModel):
     """Optional parameters for triggering XGBoost model training."""
 
     states: list[str] | None = None
+
+
+class WeeklyChannelPlanRequest(BaseModel):
+    """Parameters for generating an approvable weekly channel promotion plan."""
+
+    product_ids: list[int] | None = None
+    limit: int = 5
+    states: list[str] | None = None
+    week_start: date | None = None
+    seed: int | None = None
+
+
+class PlanReviewRequest(BaseModel):
+    """Manual approval or rejection notes for a weekly channel plan."""
+
+    approval_notes: str | None = None
 
 
 @asynccontextmanager
@@ -265,6 +296,183 @@ def create_app() -> FastAPI:
         except ValueError as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.post(
+        "/channels/results",
+        response_model=ChannelResultRead,
+        status_code=status.HTTP_201_CREATED,
+        tags=["channels"],
+    )
+    def create_channel_result(
+        payload: ChannelResultCreate,
+        db: Session = Depends(get_db),
+    ) -> ChannelResultRead:
+        """Log clicks, chats, and orders for a channel so Thompson Sampling learns."""
+        try:
+            return log_channel_result(db, payload)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.get(
+        "/channels/results",
+        response_model=list[ChannelResultRead],
+        tags=["channels"],
+    )
+    def get_channel_results(
+        channel: str | None = Query(default=None),
+        category: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        db: Session = Depends(get_db),
+    ) -> list[ChannelResultRead]:
+        """List logged promotion outcomes per channel."""
+        try:
+            return list_channel_results(
+                db, channel=channel, category=category, limit=limit
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.get(
+        "/channels/recommend/{product_id}",
+        response_model=ProductChannelPlan,
+        tags=["channels"],
+    )
+    def recommend_product_channels(
+        product_id: int,
+        states: str | None = Query(
+            default=None,
+            description="Comma-separated Indian regions/states (e.g. 'IN-KL,IN-TN').",
+        ),
+        seed: int | None = Query(default=None),
+        db: Session = Depends(get_db),
+    ) -> ProductChannelPlan:
+        """Rank the 5 promotion channels and suggest audience segments for a product."""
+        try:
+            return recommend_channels_for_product(
+                db, product_id, states=states, seed=seed
+            )
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.post(
+        "/channels/plans/weekly",
+        response_model=WeeklyChannelPlanPayload,
+        status_code=status.HTTP_201_CREATED,
+        tags=["channels"],
+    )
+    def create_weekly_channel_plan(
+        payload: WeeklyChannelPlanRequest | None = None,
+        db: Session = Depends(get_db),
+    ) -> WeeklyChannelPlanPayload:
+        """Generate a weekly channel plan saved in pending_approval status."""
+        req = payload or WeeklyChannelPlanRequest()
+        try:
+            return generate_weekly_channel_plan(
+                db,
+                product_ids=req.product_ids,
+                limit=req.limit,
+                states=req.states,
+                week_start=req.week_start,
+                seed=req.seed,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+
+    @application.get(
+        "/channels/plans",
+        response_model=list[WeeklyChannelPlanPayload],
+        tags=["channels"],
+    )
+    def get_all_channel_plans(
+        status_filter: PlanStatus | None = Query(default=None, alias="status"),
+        limit: int = Query(default=20, ge=1, le=100),
+        db: Session = Depends(get_db),
+    ) -> list[WeeklyChannelPlanPayload]:
+        """List saved weekly channel plans."""
+        return list_channel_plans(db, status_filter=status_filter, limit=limit)
+
+    @application.get(
+        "/channels/plans/{plan_id}",
+        response_model=WeeklyChannelPlanPayload,
+        tags=["channels"],
+    )
+    def get_single_channel_plan(
+        plan_id: int,
+        db: Session = Depends(get_db),
+    ) -> WeeklyChannelPlanPayload:
+        """Retrieve a specific weekly channel plan."""
+        try:
+            return get_channel_plan(db, plan_id)
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+
+    @application.post(
+        "/channels/plans/{plan_id}/approve",
+        response_model=WeeklyChannelPlanPayload,
+        tags=["channels"],
+    )
+    def approve_channel_plan(
+        plan_id: int,
+        payload: PlanReviewRequest | None = None,
+        db: Session = Depends(get_db),
+    ) -> WeeklyChannelPlanPayload:
+        """Manually approve a weekly channel plan."""
+        try:
+            return review_channel_plan(
+                db,
+                plan_id,
+                decision="approved",
+                approval_notes=payload.approval_notes if payload else None,
+            )
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=str(exc),
+            ) from exc
+
+    @application.post(
+        "/channels/plans/{plan_id}/reject",
+        response_model=WeeklyChannelPlanPayload,
+        tags=["channels"],
+    )
+    def reject_channel_plan(
+        plan_id: int,
+        payload: PlanReviewRequest | None = None,
+        db: Session = Depends(get_db),
+    ) -> WeeklyChannelPlanPayload:
+        """Manually reject a weekly channel plan."""
+        try:
+            return review_channel_plan(
+                db,
+                plan_id,
+                decision="rejected",
+                approval_notes=payload.approval_notes if payload else None,
+            )
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
                 detail=str(exc),
             ) from exc
 

@@ -31,6 +31,8 @@ EXPECTED_TABLES = {
     "ad_results",
     "content_posts",
     "trend_cache",
+    "channel_results",
+    "channel_plans",
 }
 
 
