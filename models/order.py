@@ -37,11 +37,22 @@ class Order(Base):
         index=True,
     )
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    variant_size: Mapped[str | None] = mapped_column(String(64))
     unit_price_inr: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     cost_price_inr: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     shipping_charge_inr: Mapped[Decimal] = mapped_column(
         Numeric(10, 2), nullable=False, default=Decimal("0.00")
     )
+    payment_fee_inr: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2), nullable=False, default=Decimal("0.00")
+    )
+    cod_handling_cost_inr: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2), nullable=False, default=Decimal("0.00")
+    )
+    ad_cost_inr: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2), nullable=False, default=Decimal("0.00")
+    )
+    customer_payment_inr: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     total_amount_inr: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     margin_inr: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     payment_mode: Mapped[str] = mapped_column(

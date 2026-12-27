@@ -5,6 +5,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     Float,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     UniqueConstraint,
     func,
 )
@@ -42,6 +44,10 @@ class AdCampaign(TimestampMixin, Base):
     )
     daily_budget_inr: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     total_budget_inr: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    audience_type: Mapped[str | None] = mapped_column(String(32))
+    requires_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    creatives_json: Mapped[str | None] = mapped_column(Text)
     start_date: Mapped[date | None] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date)
 

@@ -50,6 +50,7 @@ class Product(TimestampMixin, Base):
     stock_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="unknown"
     )
+    estimated_delivery_days: Mapped[int | None] = mapped_column(Integer)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     metrics: Mapped[list["ProductMetric"]] = relationship(

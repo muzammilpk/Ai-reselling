@@ -57,12 +57,44 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-_PRODUCT_COLUMN_MIGRATIONS: tuple[tuple[str, str], ...] = (
-    ("image_url", "VARCHAR(500)"),
-    ("return_policy", "VARCHAR(255)"),
-    ("margin_inr", "NUMERIC(10, 2)"),
-    ("margin_percent", "FLOAT"),
-)
+_COLUMN_MIGRATIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "products": (
+        ("image_url", "VARCHAR(500)"),
+        ("return_policy", "VARCHAR(255)"),
+        ("margin_inr", "NUMERIC(10, 2)"),
+        ("margin_percent", "FLOAT"),
+        ("estimated_delivery_days", "INTEGER"),
+    ),
+    "content_posts": (
+        ("language", "VARCHAR(20)"),
+        ("ab_group_id", "VARCHAR(64)"),
+        ("variant_label", "VARCHAR(16)"),
+        ("variant_angle", "VARCHAR(64)"),
+        ("body_json", "TEXT"),
+        ("clicks", "INTEGER NOT NULL DEFAULT 0"),
+        ("chats", "INTEGER NOT NULL DEFAULT 0"),
+        ("orders", "INTEGER NOT NULL DEFAULT 0"),
+        ("response_score", "FLOAT NOT NULL DEFAULT 0"),
+        ("is_winner", "BOOLEAN NOT NULL DEFAULT 0"),
+    ),
+    "orders": (
+        ("variant_size", "VARCHAR(64)"),
+        ("payment_fee_inr", "NUMERIC(10, 2) NOT NULL DEFAULT 0"),
+        ("cod_handling_cost_inr", "NUMERIC(10, 2) NOT NULL DEFAULT 0"),
+        ("ad_cost_inr", "NUMERIC(10, 2) NOT NULL DEFAULT 0"),
+        ("customer_payment_inr", "NUMERIC(12, 2)"),
+    ),
+    "returns": (
+        ("loss_bearer", "VARCHAR(32) NOT NULL DEFAULT 'seller'"),
+        ("seller_loss_share_pct", "FLOAT NOT NULL DEFAULT 100.0"),
+    ),
+    "ad_campaigns": (
+        ("audience_type", "VARCHAR(32)"),
+        ("requires_approval", "BOOLEAN NOT NULL DEFAULT 0"),
+        ("approved_at", "DATETIME"),
+        ("creatives_json", "TEXT"),
+    ),
+}
 
 
 def _apply_sqlite_column_migrations(target_engine: Engine) -> None:
@@ -70,19 +102,22 @@ def _apply_sqlite_column_migrations(target_engine: Engine) -> None:
     if not _is_sqlite(str(target_engine.url)):
         return
     inspector = inspect(target_engine)
-    if "products" not in inspector.get_table_names():
-        return
-    existing_cols = {col["name"] for col in inspector.get_columns("products")}
-    missing = [
-        (name, ddl)
-        for name, ddl in _PRODUCT_COLUMN_MIGRATIONS
-        if name not in existing_cols
-    ]
-    if not missing:
+    existing_tables = set(inspector.get_table_names())
+    statements: list[str] = []
+    for table_name, columns in _COLUMN_MIGRATIONS.items():
+        if table_name not in existing_tables:
+            continue
+        existing_cols = {col["name"] for col in inspector.get_columns(table_name)}
+        for col_name, col_ddl in columns:
+            if col_name not in existing_cols:
+                statements.append(
+                    f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"
+                )
+    if not statements:
         return
     with target_engine.begin() as conn:
-        for col_name, col_ddl in missing:
-            conn.execute(text(f"ALTER TABLE products ADD COLUMN {col_name} {col_ddl}"))
+        for stmt in statements:
+            conn.execute(text(stmt))
 
 
 def init_db(target_engine: Engine | None = None) -> None:
