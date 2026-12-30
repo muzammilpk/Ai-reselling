@@ -1,8 +1,8 @@
-"""Command-line importer for manually exported Meesho product CSV files.
+"""Command-line supplier CSV importer using CsvAdapter.
 
 Usage:
-    python -m services.import_csv_cli path/to/products.csv
-    python -m services.import_csv_cli path/to/products.csv --dry-run
+    python -m services.suppliers.import_cli path/to/products.csv
+    python -m services.suppliers.import_cli path/to/products.csv --supplier meesho --dry-run
 """
 
 from __future__ import annotations
@@ -14,22 +14,29 @@ from collections.abc import Sequence
 from sqlalchemy.orm import sessionmaker
 
 from data.database import SessionLocal, _create_engine, init_db
-from services.csv_importer import (
-    CSVFormatError,
-    ImportResult,
-    import_products_csv_file,
-)
+from services.suppliers.base import SupplierFormatError, SupplierImportResult
+from services.suppliers.csv_adapter import CsvAdapter
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="import_csv_cli",
+        prog="supplier_import_cli",
         description=(
-            "Import manually exported Meesho product CSV data into reseller-ai. "
-            "Does not scrape Meesho."
+            "Import manually exported supplier CSV data via CsvAdapter into reseller-ai. "
+            "Does not scrape supplier sites."
         ),
     )
     parser.add_argument("csv_path", help="Path to the exported CSV file.")
+    parser.add_argument(
+        "--supplier",
+        default="meesho",
+        help="Supplier code (default: meesho).",
+    )
+    parser.add_argument(
+        "--supplier-name",
+        default=None,
+        help="Display name for the supplier (defaults to capitalized supplier code).",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -43,14 +50,16 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_summary(result: ImportResult, csv_path: str) -> None:
+def _print_summary(result: SupplierImportResult, csv_path: str) -> None:
     mode = "DRY RUN" if result.dry_run else "IMPORT COMPLETE"
-    print(f"[{mode}] {csv_path}")
+    print(f"[{mode}] ({result.supplier_code}/{result.adapter_type}) {csv_path}")
     print(
         f"Total rows: {result.total_rows} | "
         f"Created: {result.created} | "
         f"Updated: {result.updated} | "
-        f"Failed: {result.failed}"
+        f"Failed: {result.failed} | "
+        f"History rows: {result.history_recorded} | "
+        f"Price alerts: {len(result.price_alerts)}"
     )
 
     if result.items:
@@ -62,6 +71,14 @@ def _print_summary(result: ImportResult, csv_path: str) -> None:
                 f"Margin: INR {item.margin_inr} ({item.margin_percent:.2f}%)"
             )
 
+    if result.price_alerts:
+        print("\nPrice change alerts (listed products):")
+        for alert in result.price_alerts:
+            print(
+                f"  - {alert.product_title}: INR {alert.previous_price_inr} -> "
+                f"INR {alert.new_price_inr} ({alert.price_change_pct:+.2f}%)"
+            )
+
     if result.errors:
         print("\nRow errors:")
         for err in result.errors:
@@ -70,6 +87,10 @@ def _print_summary(result: ImportResult, csv_path: str) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    adapter = CsvAdapter(
+        supplier_code=args.supplier,
+        supplier_name=args.supplier_name or args.supplier.capitalize(),
+    )
 
     if args.db_url:
         custom_engine = _create_engine(args.db_url)
@@ -84,8 +105,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     db = session_factory()
     try:
-        result = import_products_csv_file(db, args.csv_path, dry_run=args.dry_run)
-    except (FileNotFoundError, CSVFormatError) as exc:
+        result = adapter.import_file(db, args.csv_path, dry_run=args.dry_run)
+    except (FileNotFoundError, SupplierFormatError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     finally:
